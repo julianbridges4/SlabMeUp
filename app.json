@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "SlabMeUp",
-    "slug": "SlabMeUp",
+    "slug": "slabmeup",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
@@ -43,6 +43,13 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
-    }
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "e820abd3-7a0d-470a-a13b-32e038a48630"
+      }
+    },
+    "owner": "slabmeup"
   }
 }

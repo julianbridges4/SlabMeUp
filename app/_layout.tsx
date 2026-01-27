@@ -1,24 +1,70 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
-import { Stack } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
-import 'react-native-reanimated';
-
-import { useColorScheme } from '@/hooks/use-color-scheme';
-
-export const unstable_settings = {
-  anchor: '(tabs)',
-};
+import { CardProvider } from "@/src/context/CardContext";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { Tabs } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import "react-native-reanimated";
 
 export default function RootLayout() {
-  const colorScheme = useColorScheme();
-
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <Stack>
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
-      </Stack>
-      <StatusBar style="auto" />
-    </ThemeProvider>
+    <CardProvider>
+      <Tabs
+        screenOptions={{
+          tabBarStyle: {
+            backgroundColor: "#1a1a1a",
+            borderTopColor: "#333",
+            borderTopWidth: 1,
+          },
+          tabBarActiveTintColor: "#51cf66",
+          tabBarInactiveTintColor: "#666",
+          headerStyle: {
+            backgroundColor: "#1a1a1a",
+            borderBottomColor: "#333",
+            borderBottomWidth: 1,
+          },
+          headerTintColor: "#fff",
+          headerTitleStyle: {
+            fontWeight: "bold",
+          },
+        }}
+      >
+        <Tabs.Screen
+          name="scan"
+          options={{
+            title: "Scan",
+            tabBarIcon: ({ color }) => (
+              <MaterialCommunityIcons name="camera" size={24} color={color} />
+            ),
+            headerShown: false,
+          }}
+        />
+        <Tabs.Screen
+          name="collection"
+          options={{
+            title: "Collection",
+            tabBarIcon: ({ color }) => (
+              <MaterialCommunityIcons
+                name="folder-multiple"
+                size={24}
+                color={color}
+              />
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="stats"
+          options={{
+            title: "Statistics",
+            tabBarIcon: ({ color }) => (
+              <MaterialCommunityIcons
+                name="chart-box"
+                size={24}
+                color={color}
+              />
+            ),
+          }}
+        />
+      </Tabs>
+      <StatusBar style="light" />
+    </CardProvider>
   );
 }
