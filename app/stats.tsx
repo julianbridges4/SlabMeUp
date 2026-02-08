@@ -1,6 +1,12 @@
 import { CardContext } from "@/src/context/CardContext";
 import React, { useContext } from "react";
-import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import {
+    ScrollView,
+    StyleSheet,
+    Text,
+    View,
+    useWindowDimensions,
+} from "react-native";
 
 export default function StatsScreen() {
   const { cards } = useContext(CardContext);
@@ -90,26 +96,45 @@ export default function StatsScreen() {
 
       <View style={styles.statsGrid}>
         <View style={styles.statCard}>
-          <Text style={[styles.statLabel, { fontSize: responsive.labelFontSize }]}>
+          <Text
+            style={[styles.statLabel, { fontSize: responsive.labelFontSize }]}
+          >
             Total Cards
           </Text>
-          <Text style={[styles.statValue, { fontSize: responsive.statValueFontSize }]}>
+          <Text
+            style={[
+              styles.statValue,
+              { fontSize: responsive.statValueFontSize },
+            ]}
+          >
             {stats.totalCards}
           </Text>
         </View>
 
         <View style={styles.statCard}>
-          <Text style={[styles.statLabel, { fontSize: responsive.labelFontSize }]}>
+          <Text
+            style={[styles.statLabel, { fontSize: responsive.labelFontSize }]}
+          >
             Average Grade
           </Text>
-          <Text style={[styles.statValue, { fontSize: responsive.statValueFontSize }]}>
+          <Text
+            style={[
+              styles.statValue,
+              { fontSize: responsive.statValueFontSize },
+            ]}
+          >
             {stats.averageGrade}
           </Text>
         </View>
       </View>
 
       <View style={styles.section}>
-        <Text style={[styles.sectionTitle, { fontSize: responsive.sectionTitleFontSize }]}>
+        <Text
+          style={[
+            styles.sectionTitle,
+            { fontSize: responsive.sectionTitleFontSize },
+          ]}
+        >
           Grade Distribution
         </Text>
         {[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((grade) => {
@@ -120,19 +145,32 @@ export default function StatsScreen() {
               : "0";
 
           return (
-            <View key={grade} style={[styles.distributionRow, { height: responsive.barHeight }]}>
+            <View
+              key={grade}
+              style={[styles.distributionRow, { height: responsive.barHeight }]}
+            >
               <View
                 style={[
                   styles.gradeIndicator,
                   { backgroundColor: getGradeColor(grade) },
                 ]}
               >
-                <Text style={[styles.gradeText, { fontSize: responsive.labelFontSize }]}>
+                <Text
+                  style={[
+                    styles.gradeText,
+                    { fontSize: responsive.labelFontSize },
+                  ]}
+                >
                   {grade}
                 </Text>
               </View>
               <View style={styles.distributionLabel}>
-                <Text style={[styles.gradeName, { fontSize: responsive.labelFontSize }]}>
+                <Text
+                  style={[
+                    styles.gradeName,
+                    { fontSize: responsive.labelFontSize },
+                  ]}
+                >
                   {getGradeLabel(grade)}
                 </Text>
               </View>
@@ -147,7 +185,12 @@ export default function StatsScreen() {
                   ]}
                 />
               </View>
-              <Text style={[styles.countText, { fontSize: responsive.labelFontSize }]}>
+              <Text
+                style={[
+                  styles.countText,
+                  { fontSize: responsive.labelFontSize },
+                ]}
+              >
                 {count}
               </Text>
             </View>
@@ -157,10 +200,20 @@ export default function StatsScreen() {
 
       {stats.totalCards === 0 && (
         <View style={styles.emptyContainer}>
-          <Text style={[styles.emptyText, { fontSize: responsive.sectionTitleFontSize + 4 }]}>
+          <Text
+            style={[
+              styles.emptyText,
+              { fontSize: responsive.sectionTitleFontSize + 4 },
+            ]}
+          >
             No cards to analyze yet
           </Text>
-          <Text style={[styles.emptySubtext, { fontSize: responsive.labelFontSize }]}>
+          <Text
+            style={[
+              styles.emptySubtext,
+              { fontSize: responsive.labelFontSize },
+            ]}
+          >
             Start scanning cards to see statistics
           </Text>
         </View>

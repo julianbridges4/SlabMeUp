@@ -1,5 +1,5 @@
 import React from "react";
-import { View, Text, TouchableOpacity, StyleSheet } from "react-native";
+import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
 type Props = {
   type: "error" | "success" | "info";
@@ -10,7 +10,8 @@ type Props = {
 export default function InlineNotice({ type, message, onClose }: Props) {
   const backgroundColor =
     type === "error" ? "#3b0d0d" : type === "success" ? "#093b12" : "#1a1a1a";
-  const textColor = type === "error" ? "#ffd6d6" : type === "success" ? "#bff5c7" : "#fff";
+  const textColor =
+    type === "error" ? "#ffd6d6" : type === "success" ? "#bff5c7" : "#fff";
 
   return (
     <View style={[styles.container, { backgroundColor }]}>

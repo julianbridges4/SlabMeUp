@@ -1,5 +1,5 @@
-import { Image, Platform } from "react-native";
 import * as FileSystem from "expo-file-system/legacy";
+import { Image, Platform } from "react-native";
 
 /**
  * Compress and resize image to reduce upload time
@@ -9,22 +9,26 @@ export async function compressImage(
   imageUri: string,
   maxWidth: number = 800,
   maxHeight: number = 1200,
-  quality: number = 0.65
+  quality: number = 0.65,
 ): Promise<string> {
   try {
     console.log(`[ImageCompression] Starting compression of ${imageUri}`);
 
     // Get original dimensions
-    const dimensions = await new Promise<{ width: number; height: number }>((resolve, reject) => {
-      Image.getSize(
-        imageUri,
-        (width, height) => {
-          console.log(`[ImageCompression] Original dimensions: ${width}x${height}`);
-          resolve({ width, height });
-        },
-        reject
-      );
-    });
+    const dimensions = await new Promise<{ width: number; height: number }>(
+      (resolve, reject) => {
+        Image.getSize(
+          imageUri,
+          (width, height) => {
+            console.log(
+              `[ImageCompression] Original dimensions: ${width}x${height}`,
+            );
+            resolve({ width, height });
+          },
+          reject,
+        );
+      },
+    );
 
     const { width, height } = dimensions;
 
@@ -44,12 +48,14 @@ export async function compressImage(
 
     // Only compress if image is larger than target
     if (newWidth >= width && newHeight >= height) {
-      console.log(`[ImageCompression] Image already small enough, using original`);
+      console.log(
+        `[ImageCompression] Image already small enough, using original`,
+      );
       return imageUri;
     }
 
     console.log(
-      `[ImageCompression] Resizing from ${width}x${height} to ${Math.round(newWidth)}x${Math.round(newHeight)}`
+      `[ImageCompression] Resizing from ${width}x${height} to ${Math.round(newWidth)}x${Math.round(newHeight)}`,
     );
 
     // For web, we can't use expo-image-manipulator, so return original
@@ -64,14 +70,23 @@ export async function compressImage(
       const { manipulateAsync, SaveFormat } = require("expo-image-manipulator");
       const result = await manipulateAsync(
         imageUri,
-        [{ resize: { width: Math.round(newWidth), height: Math.round(newHeight) } }],
-        { compress: quality, format: SaveFormat.JPEG }
+        [
+          {
+            resize: {
+              width: Math.round(newWidth),
+              height: Math.round(newHeight),
+            },
+          },
+        ],
+        { compress: quality, format: SaveFormat.JPEG },
       );
 
       console.log(`[ImageCompression] Compression successful: ${result.uri}`);
       return result.uri;
     } catch {
-      console.warn(`[ImageCompression] Image manipulation not available, using original`);
+      console.warn(
+        `[ImageCompression] Image manipulation not available, using original`,
+      );
       return imageUri;
     }
   } catch (error) {
@@ -93,10 +108,11 @@ export async function getImageFileSize(imageUri: string): Promise<number> {
           imageUri,
           (width, height) => {
             // Rough estimate: (width * height * 1.5 bytes average for JPEG)
-            const estimatedBytes = Math.ceil((width * height * 1.5) / 1000) * 1000;
+            const estimatedBytes =
+              Math.ceil((width * height * 1.5) / 1000) * 1000;
             resolve(estimatedBytes);
           },
-          () => resolve(1 * 1024 * 1024) // 1MB default
+          () => resolve(1 * 1024 * 1024), // 1MB default
         );
       });
     } else {
@@ -114,10 +130,11 @@ export async function getImageFileSize(imageUri: string): Promise<number> {
         Image.getSize(
           imageUri,
           (width, height) => {
-            const estimatedBytes = Math.ceil((width * height * 1.5) / 1000) * 1000;
+            const estimatedBytes =
+              Math.ceil((width * height * 1.5) / 1000) * 1000;
             resolve(estimatedBytes);
           },
-          () => resolve(1 * 1024 * 1024)
+          () => resolve(1 * 1024 * 1024),
         );
       });
     }

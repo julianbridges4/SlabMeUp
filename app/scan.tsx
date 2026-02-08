@@ -1,14 +1,14 @@
 import { CameraView, useCameraPermissions } from "expo-camera";
 import React, { useContext, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-  useWindowDimensions,
+    ActivityIndicator,
+    Pressable,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TouchableOpacity,
+    View,
+    useWindowDimensions,
 } from "react-native";
 import { GradeSelector } from "../src/components/GradeSelector";
 import { CardContext } from "../src/context/CardContext";
@@ -78,7 +78,6 @@ export default function ScanScreen() {
   useEffect(() => {
     mlBackendService.setUseMock(false);
   }, []);
-
 
   const responsive = getResponsiveStyles();
 
@@ -210,9 +209,15 @@ export default function ScanScreen() {
     const { detection, image_quality, surface_condition, psa_grade } = analysis;
     const formatPercent = (value?: number, digits: number = 0) =>
       typeof value === "number" ? `${(value * 100).toFixed(digits)}%` : "—";
-    const formatNumber = (value?: number, digits: number = 1, suffix: string = "") =>
+    const formatNumber = (
+      value?: number,
+      digits: number = 1,
+      suffix: string = "",
+    ) =>
       typeof value === "number" ? `${value.toFixed(digits)}${suffix}` : "—";
-    const safeRecommendations = Array.isArray(surface_condition?.recommendations)
+    const safeRecommendations = Array.isArray(
+      surface_condition?.recommendations,
+    )
       ? surface_condition.recommendations
       : [];
     const scoreToTen = (value?: number) => {
@@ -224,7 +229,11 @@ export default function ScanScreen() {
     };
     const breakdown = (psa_grade as any)?.breakdown || {};
     const getScore = (value?: number, fallback?: number) =>
-      typeof value === "number" ? value : typeof fallback === "number" ? fallback : undefined;
+      typeof value === "number"
+        ? value
+        : typeof fallback === "number"
+          ? fallback
+          : undefined;
 
     return (
       <View style={styles.analysisContainer}>
@@ -248,7 +257,9 @@ export default function ScanScreen() {
                 </Text>
               </View>
             </View>
-            <Text style={styles.reasoningText}>{psa_grade.reasoning || ""}</Text>
+            <Text style={styles.reasoningText}>
+              {psa_grade.reasoning || ""}
+            </Text>
             <Text style={styles.adjustText}>
               💡 You can adjust the grade below if you disagree
             </Text>
@@ -270,16 +281,40 @@ export default function ScanScreen() {
         <View style={styles.resultSection}>
           <Text style={styles.resultLabel}>Grading Categories (1–10)</Text>
           <Text style={styles.resultSmall}>
-            Surface: {scoreToTen(getScore(surface_condition?.condition_score, breakdown.surface_condition))}
+            Surface:{" "}
+            {scoreToTen(
+              getScore(
+                surface_condition?.condition_score,
+                breakdown.surface_condition,
+              ),
+            )}
           </Text>
           <Text style={styles.resultSmall}>
-            Centering: {scoreToTen(getScore((analysis as any)?.centering?.score, breakdown.centering))}
+            Centering:{" "}
+            {scoreToTen(
+              getScore(
+                (analysis as any)?.centering?.score,
+                breakdown.centering,
+              ),
+            )}
           </Text>
           <Text style={styles.resultSmall}>
-            Corners: {scoreToTen(getScore((analysis as any)?.edge_corner?.corner_score, breakdown.corner))}
+            Corners:{" "}
+            {scoreToTen(
+              getScore(
+                (analysis as any)?.edge_corner?.corner_score,
+                breakdown.corner,
+              ),
+            )}
           </Text>
           <Text style={styles.resultSmall}>
-            Edges: {scoreToTen(getScore((analysis as any)?.edge_corner?.edge_score, breakdown.edge))}
+            Edges:{" "}
+            {scoreToTen(
+              getScore(
+                (analysis as any)?.edge_corner?.edge_score,
+                breakdown.edge,
+              ),
+            )}
           </Text>
         </View>
 
@@ -301,7 +336,12 @@ export default function ScanScreen() {
         <View style={styles.resultSection}>
           <Text style={styles.resultLabel}>Surface Condition</Text>
           <Text style={styles.resultValue}>
-            Score: {formatPercent(surface_condition?.condition_score, 0).replace("%", "")}/100
+            Score:{" "}
+            {formatPercent(surface_condition?.condition_score, 0).replace(
+              "%",
+              "",
+            )}
+            /100
           </Text>
           <Text style={styles.resultSmall}>
             Damage: {formatNumber(surface_condition?.damage_percentage, 1, "%")}
@@ -363,14 +403,23 @@ export default function ScanScreen() {
       )}
 
       <ScrollView
-        style={[styles.controlsContainer, hasPhoto && styles.controlsContainerFull]}
-        contentContainerStyle={[styles.controlsContent, hasPhoto && styles.controlsContentFull]}
+        style={[
+          styles.controlsContainer,
+          hasPhoto && styles.controlsContainerFull,
+        ]}
+        contentContainerStyle={[
+          styles.controlsContent,
+          hasPhoto && styles.controlsContentFull,
+        ]}
         keyboardShouldPersistTaps="handled"
       >
         {!hasPhoto ? (
           <>
             <TouchableOpacity
-              style={[styles.captureButton, analyzing && styles.captureButtonDisabled]}
+              style={[
+                styles.captureButton,
+                analyzing && styles.captureButtonDisabled,
+              ]}
               onPress={takePicture}
               activeOpacity={0.7}
             >

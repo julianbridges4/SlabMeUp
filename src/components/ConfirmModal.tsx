@@ -1,5 +1,5 @@
 import React from "react";
-import { Modal, View, Text, TouchableOpacity, StyleSheet } from "react-native";
+import { Modal, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
 type Props = {
   visible: boolean;
@@ -9,20 +9,39 @@ type Props = {
   onCancel: () => void;
 };
 
-export default function ConfirmModal({ visible, title, message, onConfirm, onCancel }: Props) {
+export default function ConfirmModal({
+  visible,
+  title,
+  message,
+  onConfirm,
+  onCancel,
+}: Props) {
   return (
-    <Modal animationType="fade" transparent visible={visible} onRequestClose={onCancel}>
+    <Modal
+      animationType="fade"
+      transparent
+      visible={visible}
+      onRequestClose={onCancel}
+    >
       <View style={styles.backdrop}>
         <View style={styles.box}>
           {title ? <Text style={styles.title}>{title}</Text> : null}
           {message ? <Text style={styles.message}>{message}</Text> : null}
 
           <View style={styles.buttonRow}>
-            <TouchableOpacity style={[styles.button, styles.cancel]} onPress={onCancel}>
+            <TouchableOpacity
+              style={[styles.button, styles.cancel]}
+              onPress={onCancel}
+            >
               <Text style={styles.buttonText}>Cancel</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={[styles.button, styles.confirm]} onPress={onConfirm}>
-              <Text style={[styles.buttonText, { fontWeight: "700" }]}>Delete</Text>
+            <TouchableOpacity
+              style={[styles.button, styles.confirm]}
+              onPress={onConfirm}
+            >
+              <Text style={[styles.buttonText, { fontWeight: "700" }]}>
+                Delete
+              </Text>
             </TouchableOpacity>
           </View>
         </View>

@@ -299,7 +299,7 @@ export default function CollectionScreen() {
             }}
           >
             {zoomedImageUri && (
-              <GestureHandlerRootView 
+              <GestureHandlerRootView
                 style={styles.gestureContainer}
                 onLayout={(e) => {
                   const { x, y, width, height } = e.nativeEvent.layout;

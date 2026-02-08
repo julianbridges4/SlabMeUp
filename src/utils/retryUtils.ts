@@ -24,7 +24,7 @@ const DEFAULT_RETRY_CONFIG: RetryConfig = {
 export async function retryWithBackoff<T>(
   operation: () => Promise<T>,
   config: Partial<RetryConfig> = {},
-  operationName: string = "Operation"
+  operationName: string = "Operation",
 ): Promise<T> {
   const finalConfig = { ...DEFAULT_RETRY_CONFIG, ...config };
   let lastError: Error | null = null;
@@ -32,24 +32,34 @@ export async function retryWithBackoff<T>(
 
   for (let attempt = 1; attempt <= finalConfig.maxAttempts; attempt++) {
     try {
-      console.log(`[Retry] ${operationName} - Attempt ${attempt}/${finalConfig.maxAttempts}`);
+      console.log(
+        `[Retry] ${operationName} - Attempt ${attempt}/${finalConfig.maxAttempts}`,
+      );
       return await operation();
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error));
       console.error(
         `[Retry] ${operationName} - Attempt ${attempt} failed:`,
-        lastError.message
+        lastError.message,
       );
 
       if (attempt < finalConfig.maxAttempts) {
         console.log(`[Retry] Waiting ${delay}ms before retry...`);
         await new Promise((resolve) => setTimeout(resolve, delay));
-        delay = Math.min(delay * finalConfig.backoffMultiplier, finalConfig.maxDelayMs);
+        delay = Math.min(
+          delay * finalConfig.backoffMultiplier,
+          finalConfig.maxDelayMs,
+        );
       }
     }
   }
 
-  throw lastError || new Error(`${operationName} failed after ${finalConfig.maxAttempts} attempts`);
+  throw (
+    lastError ||
+    new Error(
+      `${operationName} failed after ${finalConfig.maxAttempts} attempts`,
+    )
+  );
 }
 
 /**
