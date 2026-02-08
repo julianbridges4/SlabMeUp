@@ -22,8 +22,10 @@ class ScratchDetectionService:
     """
     
     def __init__(self):
-        self.line_threshold = 50
+        self.line_threshold = 150
         self.crease_sensitivity = 0.3
+        self.min_scratch_severity = 0.55
+        self.min_crease_severity = 0.60
         
     async def detect_scratches(self, image_bytes: bytes) -> Dict[str, Any]:
         """
@@ -77,7 +79,7 @@ class ScratchDetectionService:
         
         try:
             # Enhance edges for line detection
-            edges = cv2.Canny(gray, 100, 200)
+            edges = cv2.Canny(gray, 180, 360)
             
             # Apply Hough line detection
             lines = cv2.HoughLinesP(
@@ -85,8 +87,8 @@ class ScratchDetectionService:
                 rho=1,
                 theta=np.pi/180,
                 threshold=self.line_threshold,
-                minLineLength=50,
-                maxLineGap=10
+                minLineLength=120,
+                maxLineGap=4
             )
             
             if lines is None:
@@ -100,18 +102,19 @@ class ScratchDetectionService:
                 length = np.sqrt((x2 - x1)**2 + (y2 - y1)**2)
                 
                 # Skip very short lines (noise)
-                if length < 20:
+                if length < 60:
                     continue
                 
                 # Estimate severity based on line characteristics
                 severity = self._estimate_scratch_severity(gray, x1, y1, x2, y2)
                 
-                scratches.append({
-                    "x": float((x1 + x2) / 2),
-                    "y": float((y1 + y2) / 2),
-                    "severity": float(severity),  # 0-1 scale
-                    "length": float(length),
-                })
+                if severity >= self.min_scratch_severity:
+                    scratches.append({
+                        "x": float((x1 + x2) / 2),
+                        "y": float((y1 + y2) / 2),
+                        "severity": float(severity),  # 0-1 scale
+                        "length": float(length),
+                    })
             
             return scratches
         except Exception as e:
@@ -132,7 +135,7 @@ class ScratchDetectionService:
             morph = cv2.morphologyEx(gray, cv2.MORPH_GRADIENT, kernel, iterations=2)
             
             # Threshold
-            _, binary = cv2.threshold(morph, 50, 255, cv2.THRESH_BINARY)
+            _, binary = cv2.threshold(morph, 130, 255, cv2.THRESH_BINARY)
             
             # Find contours
             contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -141,7 +144,7 @@ class ScratchDetectionService:
                 area = cv2.contourArea(contour)
                 
                 # Filter by area
-                if area < 100 or area > 50000:
+                if area < 700 or area > 50000:
                     continue
                 
                 # Get bounding rect
@@ -150,15 +153,15 @@ class ScratchDetectionService:
                 # Check if roughly linear (crease-like)
                 aspect_ratio = max(w, h) / (min(w, h) + 1)
                 
-                if aspect_ratio > 5:  # Long and thin = crease
+                if aspect_ratio > 10:  # Long and thin = crease
                     severity = self._estimate_crease_severity(gray, contour)
-                    
-                    creases.append({
-                        "x": float(x + w / 2),
-                        "y": float(y + h / 2),
-                        "severity": float(severity),
-                        "width": float(w),
-                    })
+                    if severity >= self.min_crease_severity:
+                        creases.append({
+                            "x": float(x + w / 2),
+                            "y": float(y + h / 2),
+                            "severity": float(severity),
+                            "width": float(w),
+                        })
             
             return creases
         except Exception as e:
@@ -228,21 +231,26 @@ class ScratchDetectionService:
             # Base score
             base_score = 1.0
             
-            # Penalize for scratches
-            scratch_penalty = len(scratches) * 0.1
-            scratch_severity = sum(s.get("severity", 0.5) for s in scratches) / max(len(scratches), 1)
-            scratch_penalty += scratch_severity * 0.3
-            
-            # Penalize for creases
-            crease_penalty = len(creases) * 0.15
-            crease_severity = sum(c.get("severity", 0.5) for c in creases) / max(len(creases), 1)
-            crease_penalty += crease_severity * 0.4
-            
+            # Normalize counts to avoid runaway penalties
+            scratch_count = len(scratches)
+            crease_count = len(creases)
+            scratch_count_score = min(1.0, scratch_count / 30.0)
+            crease_count_score = min(1.0, crease_count / 12.0)
+
+            scratch_severity = sum(s.get("severity", 0.5) for s in scratches) / max(scratch_count, 1)
+            crease_severity = sum(c.get("severity", 0.5) for c in creases) / max(crease_count, 1)
+
+            # Weighted penalties (tuned to avoid constant 100% damage)
+            scratch_penalty = (scratch_count_score * 0.20) + (scratch_severity * 0.15)
+            crease_penalty = (crease_count_score * 0.25) + (crease_severity * 0.20)
+
+            total_penalty = min(0.9, scratch_penalty + crease_penalty)
+
             # Calculate condition score
-            condition_score = max(0.0, base_score - scratch_penalty - crease_penalty)
-            
+            condition_score = max(0.0, base_score - total_penalty)
+
             # Calculate damage percentage
-            damage_percentage = (scratch_penalty + crease_penalty) * 100
+            damage_percentage = total_penalty * 100
             
             return float(condition_score), float(min(100, damage_percentage))
         except:

@@ -1,9 +1,28 @@
 import { CardContext } from "@/src/context/CardContext";
 import React, { useContext } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 
 export default function StatsScreen() {
   const { cards } = useContext(CardContext);
+  const { width: windowWidth } = useWindowDimensions();
+
+  // Create responsive styles based on window dimensions
+  const getResponsiveStyles = () => {
+    const isSmallScreen = windowWidth < 375;
+    const padding = isSmallScreen ? 10 : 12;
+    const barHeight = isSmallScreen ? 24 : 30;
+
+    return {
+      padding,
+      barHeight,
+      titleFontSize: Math.max(20, windowWidth / 18),
+      sectionTitleFontSize: Math.max(14, windowWidth / 28),
+      statValueFontSize: Math.max(20, windowWidth / 20),
+      labelFontSize: Math.max(12, windowWidth / 35),
+    };
+  };
+
+  const responsive = getResponsiveStyles();
 
   interface Stats {
     totalCards: number;
@@ -64,23 +83,35 @@ export default function StatsScreen() {
   return (
     <ScrollView style={styles.container}>
       <View style={styles.header}>
-        <Text style={styles.title}>Collection Stats</Text>
+        <Text style={[styles.title, { fontSize: responsive.titleFontSize }]}>
+          Collection Stats
+        </Text>
       </View>
 
       <View style={styles.statsGrid}>
         <View style={styles.statCard}>
-          <Text style={styles.statLabel}>Total Cards</Text>
-          <Text style={styles.statValue}>{stats.totalCards}</Text>
+          <Text style={[styles.statLabel, { fontSize: responsive.labelFontSize }]}>
+            Total Cards
+          </Text>
+          <Text style={[styles.statValue, { fontSize: responsive.statValueFontSize }]}>
+            {stats.totalCards}
+          </Text>
         </View>
 
         <View style={styles.statCard}>
-          <Text style={styles.statLabel}>Average Grade</Text>
-          <Text style={styles.statValue}>{stats.averageGrade}</Text>
+          <Text style={[styles.statLabel, { fontSize: responsive.labelFontSize }]}>
+            Average Grade
+          </Text>
+          <Text style={[styles.statValue, { fontSize: responsive.statValueFontSize }]}>
+            {stats.averageGrade}
+          </Text>
         </View>
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Grade Distribution</Text>
+        <Text style={[styles.sectionTitle, { fontSize: responsive.sectionTitleFontSize }]}>
+          Grade Distribution
+        </Text>
         {[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((grade) => {
           const count = stats.distribution[grade] || 0;
           const percentage =
@@ -89,17 +120,21 @@ export default function StatsScreen() {
               : "0";
 
           return (
-            <View key={grade} style={styles.distributionRow}>
+            <View key={grade} style={[styles.distributionRow, { height: responsive.barHeight }]}>
               <View
                 style={[
                   styles.gradeIndicator,
                   { backgroundColor: getGradeColor(grade) },
                 ]}
               >
-                <Text style={styles.gradeText}>{grade}</Text>
+                <Text style={[styles.gradeText, { fontSize: responsive.labelFontSize }]}>
+                  {grade}
+                </Text>
               </View>
               <View style={styles.distributionLabel}>
-                <Text style={styles.gradeName}>{getGradeLabel(grade)}</Text>
+                <Text style={[styles.gradeName, { fontSize: responsive.labelFontSize }]}>
+                  {getGradeLabel(grade)}
+                </Text>
               </View>
               <View style={styles.barContainer}>
                 <View
@@ -112,7 +147,9 @@ export default function StatsScreen() {
                   ]}
                 />
               </View>
-              <Text style={styles.countText}>{count}</Text>
+              <Text style={[styles.countText, { fontSize: responsive.labelFontSize }]}>
+                {count}
+              </Text>
             </View>
           );
         })}
@@ -120,8 +157,10 @@ export default function StatsScreen() {
 
       {stats.totalCards === 0 && (
         <View style={styles.emptyContainer}>
-          <Text style={styles.emptyText}>No cards to analyze yet</Text>
-          <Text style={styles.emptySubtext}>
+          <Text style={[styles.emptyText, { fontSize: responsive.sectionTitleFontSize + 4 }]}>
+            No cards to analyze yet
+          </Text>
+          <Text style={[styles.emptySubtext, { fontSize: responsive.labelFontSize }]}>
             Start scanning cards to see statistics
           </Text>
         </View>
@@ -136,80 +175,74 @@ const styles = StyleSheet.create({
     backgroundColor: "#0a0a0a",
   },
   header: {
-    paddingHorizontal: 16,
-    paddingVertical: 20,
-    paddingTop: 40,
+    paddingHorizontal: 12,
+    paddingVertical: 16,
+    paddingTop: 32,
     backgroundColor: "#1a1a1a",
   },
   title: {
     color: "#fff",
-    fontSize: 28,
     fontWeight: "bold",
   },
   statsGrid: {
     flexDirection: "row",
-    paddingHorizontal: 16,
-    paddingVertical: 20,
-    gap: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 16,
+    gap: 10,
   },
   statCard: {
     flex: 1,
     backgroundColor: "#1a1a1a",
     borderRadius: 12,
-    padding: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 16,
     alignItems: "center",
     borderWidth: 1,
     borderColor: "#333",
   },
   statLabel: {
     color: "#999",
-    fontSize: 12,
     fontWeight: "600",
-    marginBottom: 8,
+    marginBottom: 6,
   },
   statValue: {
     color: "#fff",
-    fontSize: 32,
     fontWeight: "bold",
   },
   section: {
-    paddingHorizontal: 16,
-    paddingVertical: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 16,
   },
   sectionTitle: {
     color: "#fff",
-    fontSize: 18,
     fontWeight: "bold",
-    marginBottom: 16,
+    marginBottom: 12,
   },
   distributionRow: {
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: 12,
-    gap: 8,
+    marginBottom: 10,
+    gap: 6,
   },
   gradeIndicator: {
-    width: 45,
-    height: 45,
+    width: 40,
+    height: 40,
     borderRadius: 8,
     justifyContent: "center",
     alignItems: "center",
   },
   gradeText: {
     color: "#fff",
-    fontSize: 18,
     fontWeight: "bold",
   },
   distributionLabel: {
-    width: 60,
+    minWidth: 50,
   },
   gradeName: {
     color: "#999",
-    fontSize: 12,
   },
   barContainer: {
     flex: 1,
-    height: 30,
     backgroundColor: "#2a2a2a",
     borderRadius: 4,
     overflow: "hidden",
@@ -219,24 +252,21 @@ const styles = StyleSheet.create({
   },
   countText: {
     color: "#fff",
-    fontSize: 14,
     fontWeight: "600",
-    minWidth: 30,
+    minWidth: 28,
     textAlign: "right",
   },
   emptyContainer: {
     justifyContent: "center",
     alignItems: "center",
-    paddingVertical: 40,
+    paddingVertical: 32,
   },
   emptyText: {
     color: "#fff",
-    fontSize: 16,
     fontWeight: "bold",
-    marginBottom: 8,
+    marginBottom: 6,
   },
   emptySubtext: {
     color: "#999",
-    fontSize: 12,
   },
 });
