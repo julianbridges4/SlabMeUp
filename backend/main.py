@@ -9,7 +9,7 @@ import base64
 import io
 import logging
 import os
-from typing import Any, Dict, Union
+from typing import Any, Dict, Optional, Union
 
 import cv2
 import numpy as np
@@ -23,6 +23,7 @@ from services.card_detection import CardDetectionService
 from services.image_processing import ImageProcessingService
 from services.psa_grading import PSAGradingService
 from services.scratch_detection import ScratchDetectionService
+from services.vision_grading import VisionGradingService
 
 load_dotenv()
 
@@ -47,6 +48,15 @@ card_detection_service = CardDetectionService()
 scratch_detection_service = ScratchDetectionService()
 image_processing_service = ImageProcessingService()
 psa_grading_service = PSAGradingService()
+vision_grading_service = VisionGradingService()
+
+# "opencv": the built-in checks grade everything. "hybrid": OpenCV measures centering
+# and Claude judges surface, edges and corners (needs Anthropic credentials, costs per scan).
+GRADERS = ("opencv", "hybrid")
+DEFAULT_GRADER = os.getenv("SLABMEUP_GRADER", "opencv").strip().lower()
+if DEFAULT_GRADER not in GRADERS:
+    logger.warning(f"SLABMEUP_GRADER={DEFAULT_GRADER!r} is not one of {GRADERS}; using opencv")
+    DEFAULT_GRADER = "opencv"
 
 NO_CARD_GUIDANCE = "Ensure the card is fully visible, centered and well-lit."
 
@@ -96,12 +106,20 @@ def public_detection(result: Dict[str, Any]) -> Dict[str, Any]:
 # Full pipeline
 # ---------------------------------------------------------------------------
 
-async def run_analysis(contents: bytes) -> Union[BatchAnalyzeResponse, AnalysisFailure]:
+async def run_analysis(
+    contents: bytes, grader: Optional[str] = None
+) -> Union[BatchAnalyzeResponse, AnalysisFailure]:
     """
     1. Detect the card in the photo and deskew it into a portrait crop
     2. Run every condition check on that crop (not the whole photo)
-    3. Combine into a PSA-style grade
+    3. With the hybrid grader, have Claude judge surface, edges and corners
+    4. Combine into a PSA-style grade
+
+    grader: "opencv" or "hybrid"; defaults to SLABMEUP_GRADER.
     """
+    grader = grader or DEFAULT_GRADER
+    if grader not in GRADERS:
+        raise ValueError(f"unknown grader {grader!r}")
     image_bytes = normalize_image(contents)
 
     detection = await card_detection_service.detect_card(image_bytes)
@@ -127,13 +145,19 @@ async def run_analysis(contents: bytes) -> Union[BatchAnalyzeResponse, AnalysisF
         "quality_score": detection["quality_score"],
     }
 
+    vision = None
+    if grader == "hybrid":
+        vision = await vision_grading_service.assess(crop, in_slab=detection.get("method") == "slab")
+        if not vision.ok:
+            logger.warning(f"[Grading] vision grading failed, using OpenCV: {vision.error}")
+
     grade = psa_grading_service.calculate_grade({
         "surface_condition": surface,
         "image_quality": image_quality,
         "detection": detection,
         "centering": centering,
         "edge_corner": edge_corner,
-    })
+    }, vision=vision)
 
     return BatchAnalyzeResponse(
         analysis_size={"width": crop_w, "height": crop_h},

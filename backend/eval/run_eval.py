@@ -3,6 +3,8 @@ Measure grading accuracy against cards with known PSA grades.
 
     venv\\Scripts\\python eval\\run_eval.py                    # uses eval/data/
     venv\\Scripts\\python eval\\run_eval.py --data D:\\my-cards  # any folder
+    venv\\Scripts\\python eval\\run_eval.py --grader hybrid    # Claude judges surface/edges/corners
+                                                           # (calls the Anthropic API: costs per card)
 
 The data folder holds the photos and a labels.csv (see labels.example.csv):
 
@@ -59,6 +61,8 @@ except ImportError:
 SUB_SCORES = ["surface_condition", "centering", "edge", "corner"]
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp"}
 HOLDERS = ("slab", "raw")
+# List prices per million tokens (input, output), for the cost estimate in the summary
+PRICES = {"claude-opus-5-6": (4.00, 20.00), "claude-sonnet-5-6": (2.00, 10.00), "claude-haiku-5-5": (0.10, 0.50)}
 CONFIDENCE_MEASURE = "Confidence vs accuracy (positive = more confident when closer)"
 
 
@@ -69,6 +73,9 @@ class Row:
     notes: str = ""
     holder: str = "raw"  # "slab" or "raw"
     holder_guessed: bool = False  # True when not given in labels.csv
+    grader: str = ""  # the grader that actually graded it ("opencv" if hybrid fell back)
+    reasoning: str = ""
+    check_notes: Dict[str, str] = field(default_factory=dict)  # what Claude saw, per check
     detected: bool = False
     ai_grade: Optional[int] = None
     confidence: Optional[float] = None
@@ -150,11 +157,11 @@ def as_jpeg_bytes(path: Path) -> bytes:
 # Running
 # ---------------------------------------------------------------------------
 
-async def evaluate(row: Row, data_dir: Path, review_dir: Path) -> Row:
+async def evaluate(row: Row, data_dir: Path, review_dir: Path, grader: str = "opencv") -> Row:
     start = time.perf_counter()
     try:
         photo_bytes = as_jpeg_bytes(data_dir / row.file)
-        result = await main.run_analysis(photo_bytes)
+        result = await main.run_analysis(photo_bytes, grader=grader)
     except Exception as e:  # keep going; a crash is a result too
         row.error_message = f"{type(e).__name__}: {e}"
         row.seconds = time.perf_counter() - start
@@ -169,6 +176,9 @@ async def evaluate(row: Row, data_dir: Path, review_dir: Path) -> Row:
     g = result.psa_grade
     row.detected = True
     row.ai_grade = g.grade
+    row.grader = g.grader
+    row.reasoning = g.reasoning
+    row.check_notes = dict(g.check_notes)
     row.confidence = g.confidence
     row.sub_scores = {k: getattr(g.breakdown, k) for k in SUB_SCORES}
     measured = {k: v for k, v in row.sub_scores.items() if v is not None}
@@ -263,12 +273,17 @@ def spearman(xs: List[float], ys: List[float]) -> Optional[float]:
     return float(np.corrcoef(rx, ry)[0, 1])
 
 
-def summarize(rows: List[Row]) -> str:
+def summarize(rows: List[Row], grader: str = "opencv", vision: Optional[Dict] = None) -> str:
     done = [r for r in rows if r.detected]
     lines = ["# Grading accuracy", ""]
+    lines.append(f"Grader: **{grader}**"
+                 + (" (OpenCV measures centering; Claude judges surface, edges and corners)" if grader == "hybrid" else ""))
+    lines.append("")
     lines.append(f"{len(rows)} cards, {len(done)} analyzed ({pct(len(done), len(rows))}). "
                  "The AI grades in whole numbers; half grades such as 8.5 are compared as 8.5.")
     lines.append("")
+    if grader == "hybrid":
+        lines += vision_section(done, vision or {})
     if not done:
         lines.append("No card was analyzed, so there is nothing to score. See review/ for what went wrong.")
         return "\n".join(lines + failures_section(rows))
@@ -338,6 +353,27 @@ def accuracy_measures(rows: List[Row]) -> List[Tuple[str, str]]:
     ]
 
 
+def vision_section(done: List[Row], vision: Dict) -> List[str]:
+    """How many cards the vision model graded, and what it cost."""
+    fell_back = [r.file for r in done if r.grader != "hybrid"]
+    out = []
+    if fell_back:
+        out.append(f"**{len(fell_back)} of {len(done)} analyzed cards fell back to OpenCV** because the vision call "
+                   f"failed (the reason is in the reasoning column of results.csv): {', '.join(fell_back[:5])}" + (" ..." if len(fell_back) > 5 else ""))
+        out.append("")
+    model = vision.get("model", "")
+    tokens_in, tokens_out = vision.get("input_tokens", 0), vision.get("output_tokens", 0)
+    cost = ""
+    if model in PRICES:
+        dollars = (tokens_in * PRICES[model][0] + tokens_out * PRICES[model][1]) / 1e6
+        calls = max(1, vision.get("calls", 0))
+        cost = f", about ${dollars:.2f} at list price (${dollars / calls:.3f} per card)"
+    out.append(f"Vision model {model or '?'}: {vision.get('calls', 0)} calls, "
+               f"{tokens_in:,} input and {tokens_out:,} output tokens{cost}.")
+    out.append("")
+    return out
+
+
 def holder_section(rows: List[Row]) -> List[str]:
     """Accuracy for cards photographed in the slab next to raw cards."""
     groups = {h: [r for r in rows if r.holder == h] for h in HOLDERS}
@@ -392,21 +428,22 @@ def bias_word(b: float) -> str:
 def write_results_csv(rows: List[Row], path: Path) -> None:
     with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["file", "holder", "true_grade", "ai_grade", "error", "confidence", *SUB_SCORES,
+        w.writerow(["file", "holder", "grader", "true_grade", "ai_grade", "error", "confidence", *SUB_SCORES,
                     "set_by", "unassessed", "centering_split", "scratches", "creases", "seconds",
-                    "not_analyzed_reason", "notes"])
+                    "not_analyzed_reason", "reasoning", "check_notes", "notes"])
         for r in rows:
-            w.writerow([r.file, r.holder, fmt_grade(r.true_grade), r.ai_grade or "",
+            w.writerow([r.file, r.holder, r.grader, fmt_grade(r.true_grade), r.ai_grade or "",
                         "" if r.error is None else f"{r.error:+g}",
                         "" if r.confidence is None else f"{r.confidence:.2f}",
                         *["" if r.sub_scores.get(k) is None else f"{r.sub_scores[k]:.3f}" for k in SUB_SCORES],
                         " ".join(r.limiting), " ".join(r.unassessed), r.centering_split,
-                        r.scratches, r.creases, f"{r.seconds:.2f}", r.error_message, r.notes])
+                        r.scratches, r.creases, f"{r.seconds:.2f}", r.error_message, r.reasoning,
+                        " | ".join(f"{k}: {v}" for k, v in r.check_notes.items()), r.notes])
 
 
 # ---------------------------------------------------------------------------
 
-def run(data_dir: Path, out_dir: Path) -> Path:
+def run(data_dir: Path, out_dir: Path, grader: str = "opencv") -> Path:
     rows = load_labels(data_dir)
     if not rows:
         sys.exit("No labelled photos to evaluate.")
@@ -416,14 +453,20 @@ def run(data_dir: Path, out_dir: Path) -> Path:
     async def all_rows():
         done = []
         for i, row in enumerate(rows, start=1):
-            done.append(await evaluate(row, data_dir, review_dir))
+            done.append(await evaluate(row, data_dir, review_dir, grader))
             status = f"AI {row.ai_grade}" if row.detected else f"not analyzed ({row.error_message})"
+            if row.detected and grader == "hybrid" and row.grader != "hybrid":
+                status += " (vision failed, OpenCV grade)"
             print(f"[{i}/{len(rows)}] {row.file}: true {fmt_grade(row.true_grade)}, {status}")
         return done
 
+    service = main.vision_grading_service
+    before = dict(service.totals)
     results = asyncio.run(all_rows())
+    vision = {k: service.totals[k] - before[k] for k in before}
+    vision["model"] = service.model
     write_results_csv(results, out_dir / "results.csv")
-    summary = summarize(results)
+    summary = summarize(results, grader, vision)
     (out_dir / "summary.md").write_text(summary, encoding="utf-8")
     return out_dir
 
@@ -432,7 +475,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data", type=Path, default=BACKEND / "eval" / "data")
     parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument("--grader", choices=main.GRADERS, default="opencv",
+                        help="hybrid sends each card to Claude (needs ANTHROPIC_API_KEY; costs per card)")
     args = parser.parse_args()
-    out = args.out or BACKEND / "eval" / "results" / datetime.now().strftime("%Y%m%d-%H%M%S")
-    run(args.data, out)
+    out = args.out or BACKEND / "eval" / "results" / (datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{args.grader}")
+    run(args.data, out, args.grader)
     print(f"\nReport: {out / 'summary.md'}")

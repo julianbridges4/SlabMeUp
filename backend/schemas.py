@@ -10,7 +10,7 @@ Scores are 0-1, where 1 is best. A score of None means the check could not be ru
 it is left out of the grade rather than guessed.
 """
 
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from pydantic import BaseModel
 
@@ -96,6 +96,8 @@ class PSAGrade(BaseModel):
     breakdown: GradeBreakdown
     unassessed: List[str]  # sub-scores that could not be measured
     reasoning: str
+    grader: str = "opencv"  # "opencv", or "hybrid" (Claude judged surface, edges, corners)
+    check_notes: Dict[str, str] = {}  # breakdown key -> what the vision model saw; empty for opencv
 
 
 class BatchAnalyzeResponse(BaseModel):

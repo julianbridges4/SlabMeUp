@@ -1,6 +1,6 @@
 // Card as stored on the device, including the AI analysis saved with it.
 
-import type { SubScore } from "./analysis";
+import type { Grader, SubScore } from "./analysis";
 
 // Positions are fractions (0-1) of the card crop's width/height, so they can be
 // drawn over the crop at any display size.
@@ -35,6 +35,8 @@ export interface AIAnalysisData {
   cropAspectRatio?: number; // crop width / height
   aiGrade?: number; // what the AI suggested, before any user change
   unassessed?: SubScore[];
+  grader?: Grader; // missing on analyses saved before hybrid grading existed
+  checkNotes?: Partial<Record<SubScore, string>>;
   surfaceDefects: {
     scratches: DefectCoord[];
     creases: DefectCoord[];

@@ -83,10 +83,20 @@ export function AnalysisResults({ analysis }: AnalysisResultsProps) {
       {/* Category Ratings */}
       <View style={styles.resultSection}>
         <Text style={styles.resultLabel}>Grading Categories (1–10)</Text>
+        <Text style={styles.graderText}>
+          {psa_grade.grader === "hybrid"
+            ? "Centering measured; surface, corners and edges judged by Claude"
+            : "All categories measured by the built-in checks"}
+        </Text>
         {categories.map(([name, key]) => (
-          <Text key={key} style={styles.resultSmall}>
-            {name}: {scoreToTen(psa_grade.breakdown[key])}
-          </Text>
+          <View key={key}>
+            <Text style={styles.resultSmall}>
+              {name}: {scoreToTen(psa_grade.breakdown[key])}
+            </Text>
+            {psa_grade.check_notes?.[key] ? (
+              <Text style={styles.checkNote}>{psa_grade.check_notes[key]}</Text>
+            ) : null}
+          </View>
         ))}
       </View>
 
@@ -237,5 +247,17 @@ const styles = StyleSheet.create({
     fontSize: 11,
     marginBottom: 1,
     marginLeft: 6,
+  },
+  graderText: {
+    color: "#888",
+    fontSize: 11,
+    fontStyle: "italic",
+    marginBottom: 4,
+  },
+  checkNote: {
+    color: "#888",
+    fontSize: 11,
+    marginBottom: 3,
+    marginLeft: 14,
   },
 });

@@ -4,7 +4,7 @@ Converts surface analysis metrics into PSA 1-10 grading scale
 """
 
 import logging
-from typing import Dict, Any, List
+from typing import Any, Dict, List, Optional
 import numpy as np
 
 logger = logging.getLogger(__name__)
@@ -25,7 +25,7 @@ class PSAGradingService:
         # Using grade-down principle; weights are not used in overall score
         self.weights = {}
     
-    def calculate_grade(self, analysis: Dict[str, Any]) -> Dict[str, Any]:
+    def calculate_grade(self, analysis: Dict[str, Any], vision: Optional[Any] = None) -> Dict[str, Any]:
         """
         Calculate PSA grade (1-10) from comprehensive analysis data.
         
@@ -34,6 +34,10 @@ class PSAGradingService:
                 - surface_condition: {condition_score: 0-1, damage_percentage: 0-100, scratches_found: bool, creases_found: bool}
                 - image_quality: {contrast: 0-1, sharpness: 0-1, brightness: 0-1, noise_level: 0-1, quality_score: 0-1}
                 - detection: {tilt_angle: degrees, confidence: 0-1}
+            vision: a VisionResult from the hybrid grader, or None for OpenCV only.
+                When it succeeded, its surface/edge/corner scores replace the OpenCV
+                ones (centering is always the OpenCV measurement). When it failed,
+                the OpenCV scores are used and the reasoning says why.
         
         Returns:
             Dict with:
@@ -63,6 +67,12 @@ class PSAGradingService:
                 "edge": edge_score,
                 "corner": corner_score,
             }
+            grader = "opencv"
+            check_notes: Dict[str, str] = {}
+            if vision is not None and vision.ok:
+                grader = "hybrid"
+                sub_scores.update(vision.scores)
+                check_notes = dict(vision.notes)
             measured = {k: float(v) for k, v in sub_scores.items() if v is not None}
             unassessed = [k for k, v in sub_scores.items() if v is None]
 
@@ -81,9 +91,15 @@ class PSAGradingService:
             confidence *= 0.85 ** len(unassessed)
             
             # Generate reasoning
-            reasoning = self._generate_reasoning(
-                grade, surface_data, image_data, detection_data
-            )
+            if grader == "hybrid":
+                lowest = [k for k, v in measured.items() if v == overall_score]
+                reasoning = " | ".join([vision.summary] + [check_notes[k] for k in lowest if check_notes.get(k)])
+            else:
+                reasoning = self._generate_reasoning(
+                    grade, surface_data, image_data, detection_data
+                )
+                if vision is not None:
+                    reasoning += f" | Vision grading unavailable ({vision.error}); used the built-in checks"
             if unassessed:
                 names = ", ".join(k.replace("_condition", "") for k in unassessed)
                 reasoning += f" | Could not assess: {names} - grade is based on the rest"
@@ -96,6 +112,8 @@ class PSAGradingService:
                 "breakdown": {k: (float(v) if v is not None else None) for k, v in sub_scores.items()},
                 "unassessed": unassessed,
                 "reasoning": reasoning,
+                "grader": grader,
+                "check_notes": check_notes,
             }
         except Exception as e:
             logger.error(f"PSA grading failed: {str(e)}")

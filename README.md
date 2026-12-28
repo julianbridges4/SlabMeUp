@@ -11,6 +11,7 @@ You take a photo, a Python backend analyzes it, and the app suggests a grade. Yo
   - **Detection and centering work.** Centering is scored against PSA's front-centering limits (55/45 or better for a 10, 60/40 for a 9, and so on).
   - **Surface is unreliable.** Straight lines in the artwork can count as scratches.
   - **Edges and corners don't discriminate yet.** They score near-perfect on every card.
+- **Hybrid grading is available but off by default, and untested on real cards.** With `SLABMEUP_GRADER=hybrid`, OpenCV still measures centering, and Claude judges surface, edges and corners from the straightened card plus close-ups of its corners. Each scan then sends the card photo to the Anthropic API and costs a few cents. If the call fails, the grade falls back to the built-in checks and the reasoning says so. See [Hybrid grading](#hybrid-grading).
 - **Checks that can't run are left out.** For example, centering can't be measured on a card with no border. The grade is based on the remaining checks, those left out are listed, and confidence is lowered.
 - **[ml/](ml/) is placeholder code.** It contains sketches of TFLite and Core ML integration that are not used, and [backend/models/](backend/models/) is empty.
 - **The backend runs on your PC.** To reach it from a phone, you use your local network or an ngrok tunnel. Nothing is deployed.
@@ -23,6 +24,7 @@ app/ (Expo Router screens)          backend/ (FastAPI + OpenCV)
                                        card_detection     → is there a card, where, tilt
                                        image_processing   → quality, centering, edges/corners
                                        scratch_detection  → scratches, creases, surface score
+                                       vision_grading     → (hybrid only) Claude: surface, edges, corners
                                        psa_grading        → grade = weakest of the scores above
   collection.tsx ◀── result ─────── JSON report
   stats.tsx
@@ -95,6 +97,20 @@ The report goes to `backend/eval/results/<date-time>/`:
 - `summary.md` gives the average error, the share within 1 grade, whether grades run high or low, a true-vs-AI grade table, how well each check tracks the real grade, and the biggest misses.
 - `results.csv` has one row per card.
 - `review/` has an image per card showing the detected card, the centering borders and the defects found. When a grade is far off, look here first.
+
+## Hybrid grading
+
+1. Set up credentials: put `ANTHROPIC_API_KEY=...` in `backend/.env` (git ignores it), or run `ant auth login` once (ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart).
+2. Compare it with the built-in checks on your graded cards. Each hybrid run calls the API once per card, and the summary reports the tokens used and the estimated cost:
+
+   ```bash
+   cd backend
+   venv\Scripts\python eval\run_eval.py --grader opencv
+   venv\Scripts\python eval\run_eval.py --grader hybrid
+   ```
+3. To use it in the app, set `SLABMEUP_GRADER=hybrid` in `backend/.env` and restart the backend. The scan results then say which grader ran and show what Claude saw for each check.
+
+The model is `claude-opus-5-6` unless `SLABMEUP_VISION_MODEL` names another; that model requires the 30-day data retention that is the API's default. In hybrid mode the scratch and crease markers on the card image still come from OpenCV, so they can disagree with Claude's surface note.
 
 ## PSA grading scale
 

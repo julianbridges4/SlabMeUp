@@ -65,3 +65,24 @@ def test_card_edge_is_not_a_surface_defect():
 def test_one_holder_only_says_nothing_to_compare():
     rows = [run_eval.Row(file="a.jpg", true_grade=8, holder="raw"), run_eval.Row(file="b.jpg", true_grade=9, holder="raw")]
     assert "All 2 cards are raw" in "\n".join(run_eval.holder_section(rows))
+
+
+def test_eval_hybrid_reports_grader_and_cost(tmp_path, monkeypatch):
+    import main
+    from test_vision_grading import FakeClient, assessment, reply
+    from services.vision_grading import VisionGradingService
+
+    monkeypatch.setattr(main, "vision_grading_service", VisionGradingService(client=FakeClient(reply(assessment()))))
+    data, out = tmp_path / "data", tmp_path / "out"
+    data.mkdir()
+    write_dataset(data)
+
+    run_eval.run(data, out, grader="hybrid")
+
+    summary = (out / "summary.md").read_text(encoding="utf-8")
+    assert "Grader: **hybrid**" in summary
+    assert "2 calls, 6,000 input and 800 output tokens" in summary and "per card" in summary
+    with open(out / "results.csv", newline="", encoding="utf-8") as f:
+        rows = {r["file"]: r for r in csv.DictReader(f)}
+    assert rows["raw.jpg"]["grader"] == "hybrid" and rows["raw.jpg"]["ai_grade"] == "7"
+    assert "corner: Bottom-right corner is soft." in rows["raw.jpg"]["check_notes"]

@@ -17,6 +17,8 @@ export const extractAIAnalysisData = (
     cropAspectRatio: width / height,
     aiGrade: psa_grade.grade,
     unassessed: psa_grade.unassessed,
+    grader: psa_grade.grader,
+    checkNotes: psa_grade.check_notes,
     surfaceDefects: {
       scratches: surface_condition.scratch_coords.map((s) => ({
         x: s.x / width,

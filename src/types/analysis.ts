@@ -5,6 +5,8 @@
 // whose size is `analysis_size`. Scores are 0-1 (1 = best); null means the check
 // could not be run and was left out of the grade.
 
+export type Grader = "opencv" | "hybrid";
+
 export interface Size {
   width: number;
   height: number;
@@ -79,6 +81,10 @@ export interface CardAnalysis {
     breakdown: Record<SubScore, number | null>;
     unassessed: SubScore[];
     reasoning: string;
+    // "hybrid": Claude judged surface, edges and corners; centering is measured.
+    // "opencv": the built-in checks graded everything (also when hybrid fell back).
+    grader: Grader;
+    check_notes: Partial<Record<SubScore, string>>; // what the vision model saw; empty for opencv
   };
   centered_crop: string; // base64 JPEG of the deskewed card
   processed_image: string;

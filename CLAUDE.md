@@ -24,6 +24,7 @@ Run the typecheck and lint after any frontend change, and the backend tests afte
 - `backend/main.py`: routes and the pipeline (`run_analysis`): detect the card, deskew it into a portrait crop, run every check on the crop, then grade. `/api/batch-analyze` is the one the app uses.
 - `backend/schemas.py`: the response contract. `src/types/analysis.ts` mirrors it field for field.
 - `backend/services/`: one class per analysis step. `psa_grading.py` sets the grade to the weakest measured sub-score (grade-down).
+- `backend/services/vision_grading.py`: the hybrid grader's Claude call (surface, edges, corners). Off unless `SLABMEUP_GRADER=hybrid`; a failed call falls back to the OpenCV scores. Tests use a fake client; never call the real API from tests. `run_eval.py --grader hybrid` does call it and costs money, so ask before running it.
 - `src/utils/cardImages.ts`: copies photos and crops into the document directory. Never save camera cache URIs on a card.
 - `ml/`: placeholder code, not wired in. Don't treat it as working.
 
