@@ -75,10 +75,6 @@ export default function ScanScreen() {
     };
   };
 
-  useEffect(() => {
-    mlBackendService.setUseMock(false);
-  }, []);
-
   const responsive = getResponsiveStyles();
 
   useEffect(() => {
@@ -122,7 +118,6 @@ export default function ScanScreen() {
     setAnalysisError(null);
     setAnalyzing(true);
     console.log("Starting card analysis...");
-    console.log("useMockAnalysis:", false);
     try {
       const result = await mlBackendService.analyzeCard(uri);
       console.log("Raw analysis result:", result);

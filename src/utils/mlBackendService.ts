@@ -88,7 +88,6 @@ export class MLBackendService {
   private apiClient: AxiosInstance;
   private healthCheckClient: AxiosInstance;
   private backendUrl: string;
-  private useMock: boolean = false; // Set to true to use mock endpoint for testing
 
   constructor(backendUrl?: string) {
     // Use platform-specific backend URL:
@@ -119,22 +118,6 @@ export class MLBackendService {
     });
   }
 
-  /**
-   * Toggle between mock analysis and real backend
-   * Set to true to test UI without waiting for ML models
-   */
-  setUseMock(useMock: boolean): void {
-    this.useMock = useMock;
-    console.log(`[Backend] Mock mode: ${useMock ? "ENABLED" : "DISABLED"}`);
-  }
-
-  /**
-   * Check if currently using mock endpoint
-   */
-  isUsingMock(): boolean {
-    return this.useMock;
-  }
-
   async healthCheck(): Promise<boolean> {
     try {
       console.log(`Checking backend health at: ${this.backendUrl}/health`);
@@ -153,25 +136,6 @@ export class MLBackendService {
       console.log(`[Backend] Analyzing card from URI: ${imageUri}`);
       console.log(`[Backend] Backend URL: ${this.backendUrl}`);
 
-      // For mock mode, use simple GET endpoint that requires no file upload
-      if (this.useMock) {
-        console.log(`[Backend] Mock mode - using simple GET endpoint`);
-        try {
-          const response = await this.apiClient.get(
-            "/api/batch-analyze-mock-simple",
-            {
-              timeout: 5000, // 5 seconds for simple mock
-            },
-          );
-          console.log(`[Backend] Mock response received:`, response.data);
-          return response.data;
-        } catch (error) {
-          console.error("[Backend] Mock endpoint error:", error);
-          return null;
-        }
-      }
-
-      // Real analysis continues below...
       // Compress image to reduce payload size (critical for avoiding timeouts)
       console.log(`[Backend] Compressing image to reduce payload...`);
       const { compressImage } = await import("./imageCompression");
@@ -186,10 +150,7 @@ export class MLBackendService {
       const result = await retryWithBackoff(
         async () => {
           let blob: Blob;
-          // Use full analysis endpoint when not in mock mode
-          const endpoint = this.useMock
-            ? "/api/batch-analyze-mock"
-            : "/api/batch-analyze";
+          const endpoint = "/api/batch-analyze";
           console.log(`[Backend] Platform.OS: ${Platform.OS}`);
           console.log(`[Backend] Using endpoint: ${endpoint}`);
 
@@ -239,13 +200,10 @@ export class MLBackendService {
               console.log(
                 `[Backend] FormData prepared with data URI, sending to ${this.backendUrl}${endpoint}`,
               );
-              console.log(
-                `[Backend] Using ${this.useMock ? "MOCK" : "REAL"} endpoint`,
-              );
 
               // Send to backend with appropriate timeout
               const response = await this.apiClient.post(endpoint, formData, {
-                timeout: this.useMock ? 10000 : 120000, // 10 seconds for mock, 120 seconds for full analysis
+                timeout: 120000, // full analysis can be slow on large images
                 headers: {
                   // Let axios handle multipart/form-data
                 },
@@ -277,13 +235,10 @@ export class MLBackendService {
           console.log(
             `[Backend] FormData prepared with blob, sending to ${this.backendUrl}${endpoint}`,
           );
-          console.log(
-            `[Backend] Using ${this.useMock ? "MOCK" : "REAL"} endpoint`,
-          );
 
           // Send to backend with appropriate timeout
           const response = await this.apiClient.post(endpoint, formData, {
-            timeout: this.useMock ? 10000 : 120000, // 10 seconds for mock, 120 seconds for full analysis
+            timeout: 120000, // full analysis can be slow on large images
             headers: {
               // Let axios set the correct multipart boundary; do not force Content-Type here for web
             },
