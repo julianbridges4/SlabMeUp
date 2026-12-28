@@ -7,6 +7,7 @@ import {
     View,
     useWindowDimensions,
 } from "react-native";
+import { getGradeColor, getGradeLabel } from "@/src/utils/grades";
 
 export default function StatsScreen() {
   const { cards } = useContext(CardContext);
@@ -61,30 +62,6 @@ export default function StatsScreen() {
   };
 
   const stats = calculateStats();
-
-  const getGradeColor = (grade: number) => {
-    if (grade <= 2) return "#ff6b6b";
-    if (grade <= 4) return "#ffa94d";
-    if (grade <= 6) return "#ffd43b";
-    if (grade <= 8) return "#a9e34b";
-    return "#51cf66";
-  };
-
-  const getGradeLabel = (grade: number) => {
-    const labels: Record<number, string> = {
-      1: "Poor",
-      2: "Fair",
-      3: "Good",
-      4: "VG",
-      5: "EX-MT",
-      6: "EX",
-      7: "NM",
-      8: "NM-MT",
-      9: "MT",
-      10: "Gem MT",
-    };
-    return labels[grade] || "Unknown";
-  };
 
   return (
     <ScrollView style={styles.container}>

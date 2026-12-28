@@ -22,6 +22,7 @@ import {
   PinchGestureHandler,
   State,
 } from "react-native-gesture-handler";
+import { getGradeColor, getGradeLabel } from "@/src/utils/grades";
 
 export default function CollectionScreen() {
   const { cards, loadCards, removeCard, loading } = useContext(CardContext);
@@ -133,30 +134,6 @@ export default function CollectionScreen() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [zoomScale]);
-
-  const getGradeColor = (grade: number) => {
-    if (grade <= 2) return "#ff6b6b";
-    if (grade <= 4) return "#ffa94d";
-    if (grade <= 6) return "#ffd43b";
-    if (grade <= 8) return "#a9e34b";
-    return "#51cf66";
-  };
-
-  const getGradeLabel = (grade: number) => {
-    const labels: Record<number, string> = {
-      1: "Poor",
-      2: "Fair",
-      3: "Good",
-      4: "VG",
-      5: "EX-MT",
-      6: "EX",
-      7: "NM",
-      8: "NM-MT",
-      9: "MT",
-      10: "Gem MT",
-    };
-    return labels[grade] || "Unknown";
-  };
 
   const handleDelete = (cardId: string) => {
     // show inline confirm modal
