@@ -14,17 +14,11 @@ class PSAGradingService:
     """
     Converts image quality and surface condition metrics into PSA 1-10 grading scale.
     
-    PSA Grading Scale:
-    - 1 (Poor): Extremely damaged, heavily worn, major defects
-    - 2 (Fair): Major damage visible, extensive wear
-    - 3 (Good): Moderate damage, significant wear
-    - 4 (Very Good): Moderate damage, considerable wear
-    - 5 (Excellent-Mint): Minor damage, light to moderate wear
-    - 6 (Excellent-Mint): Minor damage, light wear
-    - 7 (Near Mint-Mint): Minimal damage, barely visible wear
-    - 8 (Near Mint-Mint): Sharp card, light surface wear
-    - 9 (Mint): Nearly pristine, light wear barely visible
-    - 10 (Gem Mint): Absolutely pristine, no visible wear
+    PSA grading scale (labels as PSA prints them):
+    1 PR, 2 GOOD, 3 VG, 4 VG-EX, 5 EX, 6 EX-MT, 7 NM, 8 NM-MT, 9 MINT, 10 GEM-MT
+
+    Sub-scores of None mean "not measured" and are left out of the grade
+    (and reported in `unassessed`) instead of being replaced with a guess.
     """
     
     def __init__(self):
@@ -59,12 +53,21 @@ class PSAGradingService:
             surface_score = self._score_surface_condition(surface_data)
             centering_data = analysis.get("centering", {})
             edge_corner_data = analysis.get("edge_corner", {})
-            centering_score = centering_data.get("score", 0.5)
-            edge_score = edge_corner_data.get("edge_score", 0.5)
-            corner_score = edge_corner_data.get("corner_score", 0.5)
-            
-            # Grade-down principle: overall score is capped by weakest attribute
-            overall_score = min(surface_score, centering_score, edge_score, corner_score)
+            centering_score = centering_data.get("score")
+            edge_score = edge_corner_data.get("edge_score")
+            corner_score = edge_corner_data.get("corner_score")
+
+            sub_scores = {
+                "surface_condition": surface_score,
+                "centering": centering_score,
+                "edge": edge_score,
+                "corner": corner_score,
+            }
+            measured = {k: float(v) for k, v in sub_scores.items() if v is not None}
+            unassessed = [k for k, v in sub_scores.items() if v is None]
+
+            # Grade-down principle: overall score is capped by weakest measured attribute
+            overall_score = min(measured.values())
             
             # Convert to PSA grade (1-10)
             grade = self._score_to_grade(overall_score)
@@ -72,25 +75,26 @@ class PSAGradingService:
             
             # Calculate confidence based on various factors
             confidence = self._calculate_confidence(
-                surface_score, centering_score, edge_score, corner_score, detection_data, overall_score
+                list(measured.values()), detection_data, overall_score
             )
+            # Each unmeasured attribute could have pulled the grade down
+            confidence *= 0.85 ** len(unassessed)
             
             # Generate reasoning
             reasoning = self._generate_reasoning(
                 grade, surface_data, image_data, detection_data
             )
+            if unassessed:
+                names = ", ".join(k.replace("_condition", "") for k in unassessed)
+                reasoning += f" | Could not assess: {names} - grade is based on the rest"
             
             return {
                 "grade": grade,
                 "grade_label": grade_label,
                 "confidence": float(confidence),
                 "overall_score": float(overall_score),
-                "breakdown": {
-                    "surface_condition": float(surface_score),
-                    "centering": float(centering_score),
-                    "edge": float(edge_score),
-                    "corner": float(corner_score),
-                },
+                "breakdown": {k: (float(v) if v is not None else None) for k, v in sub_scores.items()},
+                "unassessed": unassessed,
                 "reasoning": reasoning,
             }
         except Exception as e:
@@ -157,25 +161,22 @@ class PSAGradingService:
     def _get_grade_label(self, grade: int) -> str:
         """Get human-readable label for PSA grade."""
         labels = {
-            1: "Poor",
-            2: "Fair",
-            3: "Good",
-            4: "Very Good",
-            5: "Excellent-Mint",
-            6: "Excellent-Mint",
-            7: "Near Mint-Mint",
-            8: "Near Mint-Mint",
-            9: "Mint",
-            10: "Gem Mint"
+            1: "PR",
+            2: "GOOD",
+            3: "VG",
+            4: "VG-EX",
+            5: "EX",
+            6: "EX-MT",
+            7: "NM",
+            8: "NM-MT",
+            9: "MINT",
+            10: "GEM-MT",
         }
         return labels.get(grade, "Unknown")
     
     def _calculate_confidence(
         self,
-        surface_score: float,
-        centering_score: float,
-        edge_score: float,
-        corner_score: float,
+        scores: List[float],
         detection_data: Dict[str, Any],
         overall_score: float
     ) -> float:
@@ -190,9 +191,7 @@ class PSAGradingService:
         confidence += detection_confidence * 0.2
 
         # Penalize large spread between sub-scores
-        spread = max(surface_score, centering_score, edge_score, corner_score) - min(
-            surface_score, centering_score, edge_score, corner_score
-        )
+        spread = max(scores) - min(scores)
         confidence *= max(0.7, 1.0 - spread * 0.5)
         
         # Reduce confidence for extreme grades (very high or very low)

@@ -1,37 +1,40 @@
 """
 SlabMeUp Backend - FastAPI Server
-Handles heavy ML/CV operations for card detection and analysis
+Card detection, surface/centering/edge analysis and PSA-style grading.
+
+The app calls /api/batch-analyze; its response shape is defined in schemas.py.
 """
 
-from fastapi import FastAPI, File, UploadFile, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-import os
+import base64
 import io
-from PIL import Image
-from dotenv import load_dotenv
 import logging
+import os
+from typing import Any, Dict, Union
 
+import cv2
+import numpy as np
+from dotenv import load_dotenv
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from PIL import Image, ImageOps, UnidentifiedImageError
+
+from schemas import AnalysisFailure, BatchAnalyzeResponse
 from services.card_detection import CardDetectionService
-from services.scratch_detection import ScratchDetectionService
 from services.image_processing import ImageProcessingService
 from services.psa_grading import PSAGradingService
+from services.scratch_detection import ScratchDetectionService
 
-# Load environment variables
 load_dotenv()
 
-# Setup logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# Initialize FastAPI app
 app = FastAPI(
     title="SlabMeUp ML Backend",
-    description="AI-powered card detection and surface analysis",
-    version="1.0.0"
+    description="Card detection, surface analysis and PSA-style grading",
+    version="1.1.0",
 )
 
-# Add CORS middleware to allow requests from mobile app
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],  # In production, specify exact origins
@@ -40,366 +43,243 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Services are created lazily on first use (OpenCV setup is slow to import)
-card_detection_service = None
-scratch_detection_service = None
-image_processing_service = None
-psa_grading_service = None
+card_detection_service = CardDetectionService()
+scratch_detection_service = ScratchDetectionService()
+image_processing_service = ImageProcessingService()
+psa_grading_service = PSAGradingService()
+
+NO_CARD_GUIDANCE = "Ensure the card is fully visible, centered and well-lit."
 
 
-def ensure_services_initialized():
-    global card_detection_service, scratch_detection_service, image_processing_service, psa_grading_service
-    if card_detection_service is None:
-        card_detection_service = CardDetectionService()
-        logger.info("Initialized CardDetectionService")
-    if scratch_detection_service is None:
-        scratch_detection_service = ScratchDetectionService()
-        logger.info("Initialized ScratchDetectionService")
-    if image_processing_service is None:
-        image_processing_service = ImageProcessingService()
-        logger.info("Initialized ImageProcessingService")
-    if psa_grading_service is None:
-        psa_grading_service = PSAGradingService()
-        logger.info("Initialized PSAGradingService")
+# ---------------------------------------------------------------------------
+# Image helpers
+# ---------------------------------------------------------------------------
+
+def decode_upload(contents: bytes) -> bytes:
+    """The native app uploads a base64 data URI; the web app uploads raw bytes."""
+    if contents.startswith(b"data:"):
+        try:
+            return base64.b64decode(contents.split(b",", 1)[1])
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Invalid data URI: {e}")
+    return contents
 
 
-async def health_check():
-    """Health check endpoint"""
-    return {
-        "status": "healthy",
-        "services": {
-            "card_detection": "ready",
-            "scratch_detection": "ready",
-            "image_processing": "ready"
-        }
+def normalize_image(contents: bytes) -> bytes:
+    """
+    Decode an upload into upright RGB PNG bytes.
+    Phone photos often store rotation in EXIF instead of in the pixels.
+    """
+    try:
+        image = Image.open(io.BytesIO(decode_upload(contents)))
+        image = ImageOps.exif_transpose(image).convert("RGB")
+    except UnidentifiedImageError:
+        raise HTTPException(status_code=400, detail="Upload is not a readable image")
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def array_to_png(image: np.ndarray) -> bytes:
+    ok, encoded = cv2.imencode(".png", cv2.cvtColor(image, cv2.COLOR_RGB2BGR))
+    if not ok:
+        raise RuntimeError("Could not encode card crop")
+    return encoded.tobytes()
+
+
+def public_detection(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Detection result without internal fields (the raw crop array)."""
+    return {k: v for k, v in result.items() if k != "crop_image"}
+
+
+# ---------------------------------------------------------------------------
+# Full pipeline
+# ---------------------------------------------------------------------------
+
+async def run_analysis(contents: bytes) -> Union[BatchAnalyzeResponse, AnalysisFailure]:
+    """
+    1. Detect the card in the photo and deskew it into a portrait crop
+    2. Run every condition check on that crop (not the whole photo)
+    3. Combine into a PSA-style grade
+    """
+    image_bytes = normalize_image(contents)
+
+    detection = await card_detection_service.detect_card(image_bytes)
+    if not detection["detected"]:
+        return AnalysisFailure(error="No card detected in image", guidance=NO_CARD_GUIDANCE)
+
+    crop = detection["crop_image"]
+    crop_bytes = array_to_png(crop)
+    crop_h, crop_w = crop.shape[:2]
+
+    preprocess = await image_processing_service.preprocess(crop_bytes)
+    edge_corner = await image_processing_service.analyze_edges_corners(crop_bytes)
+    surface = await scratch_detection_service.detect_scratches(crop_bytes)
+    centering = await image_processing_service.analyze_card_centering(
+        crop_bytes, {"x": 0, "y": 0, "width": crop_w, "height": crop_h}
+    )
+
+    image_quality = {
+        "contrast": preprocess["contrast"],
+        "brightness": preprocess["brightness"],
+        "sharpness": preprocess["sharpness"],
+        "noise_level": preprocess["noise_level"],
+        "quality_score": detection["quality_score"],
     }
 
+    grade = psa_grading_service.calculate_grade({
+        "surface_condition": surface,
+        "image_quality": image_quality,
+        "detection": detection,
+        "centering": centering,
+        "edge_corner": edge_corner,
+    })
 
-@app.post("/api/detect-card")
-async def detect_card(file: UploadFile = File(...)):
-    """
-    Detect and localize card in image
-    Returns: card boundaries, centered crop, quality assessment
-    """
+    return BatchAnalyzeResponse(
+        analysis_size={"width": crop_w, "height": crop_h},
+        detection={
+            "card_detected": True,
+            "confidence": detection["confidence"],
+            "boundaries": detection["boundaries"],
+            "tilt_angle": detection["tilt_angle"],
+        },
+        centering=centering,
+        edge_corner=edge_corner,
+        image_quality=image_quality,
+        surface_condition={
+            "condition_score": surface["condition_score"],
+            "scratches_found": surface["scratches_found"],
+            "creases_found": surface["creases_found"],
+            "scratch_coords": surface["scratch_coords"],
+            "crease_coords": surface["crease_coords"],
+            "damage_percentage": surface["damage_percentage"],
+            "recommendations": surface["recommendations"],
+        },
+        psa_grade=grade,
+        centered_crop=detection["centered_crop"],
+        processed_image=preprocess["processed"],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Routes
+# ---------------------------------------------------------------------------
+
+@app.get("/health")
+async def health_check():
+    return {"status": "healthy"}
+
+
+@app.post(
+    "/api/batch-analyze",
+    response_model=Union[BatchAnalyzeResponse, AnalysisFailure],
+)
+async def batch_analyze(file: UploadFile = File(...)):
+    """Complete analysis: detect, deskew, assess condition, grade. Used by the app."""
     try:
-        ensure_services_initialized()
-        # Read uploaded image
-        contents = await file.read()
-        
-        # Process image
-        result = await card_detection_service.detect_card(contents)
-        
-        return {
-            "success": True,
-            "card_detected": result["detected"],
-            "boundaries": result["boundaries"],  # {x, y, width, height}
-            "confidence": result["confidence"],
-            "centered_crop": result["centered_crop"],  # Base64 encoded
-            "quality_score": result["quality_score"],  # 0-1
-            "tilt_angle": result["tilt_angle"],  # Degrees
-        }
+        return await run_analysis(await file.read())
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Card detection error: {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@app.post("/api/analyze-surface")
-async def analyze_surface(file: UploadFile = File(...)):
-    """
-    Analyze card surface for scratches, creases, and damage
-    Returns: damage map, scratch locations, surface condition score
-    """
-    try:
-        ensure_services_initialized()
-        contents = await file.read()
-        
-        result = await scratch_detection_service.detect_scratches(contents)
-        
-        return {
-            "success": True,
-            "scratches_detected": result["scratches_found"],
-            "scratch_locations": result["scratch_coords"],  # List of {x, y, severity}
-            "creases_detected": result["creases_found"],
-            "surface_condition_score": result["condition_score"],  # 0-1 (1 = perfect)
-            "damage_percentage": result["damage_percentage"],
-            "recommendations": result["recommendations"],
-        }
-    except Exception as e:
-        logger.error(f"Surface analysis error: {str(e)}")
+        logger.error(f"Batch analysis error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.post("/api/estimate-grade")
 async def estimate_grade(file: UploadFile = File(...)):
-    """
-    Quick estimation of PSA grade from card image.
-    Returns: PSA 1-10 grade with confidence and reasoning
-    """
+    """Only the grade portion of the full analysis."""
     try:
-        contents = await file.read()
-        
-        # Run all analyses
-        detection_result = await card_detection_service.detect_card(contents)
-        preprocess_result = await image_processing_service.preprocess(contents)
-        scratch_result = await scratch_detection_service.detect_scratches(contents)
-        
-        if not detection_result["detected"]:
-            return {
-                "success": False,
-                "error": "No card detected in image",
-                "guidance": "Ensure card is visible and well-lit"
-            }
-        
-        # Prepare analysis data for grading
-        analysis_data = {
-            "surface_condition": {
-                "condition_score": scratch_result["condition_score"],
-                "damage_percentage": scratch_result["damage_percentage"],
-                "scratches_found": scratch_result["scratches_found"],
-                "creases_found": scratch_result["creases_found"],
-            },
-            "image_quality": {
-                "contrast": preprocess_result["contrast"],
-                "brightness": preprocess_result["brightness"],
-                "sharpness": preprocess_result["sharpness"],
-                "noise_level": preprocess_result["noise_level"],
-                "quality_score": detection_result["quality_score"],
-            },
-            "detection": {
-                "tilt_angle": detection_result["tilt_angle"],
-                "confidence": detection_result["confidence"],
-            }
-        }
-        
-        grading_result = psa_grading_service.calculate_grade(analysis_data)
-        
-        return {
-            "success": True,
-            "grade": grading_result["grade"],
-            "grade_label": grading_result["grade_label"],
-            "confidence": grading_result["confidence"],
-            "overall_score": grading_result["overall_score"],
-            "breakdown": grading_result["breakdown"],
-            "reasoning": grading_result["reasoning"],
-        }
+        result = await run_analysis(await file.read())
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Grade estimation error: {str(e)}")
+        logger.error(f"Grade estimation error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
+    if isinstance(result, AnalysisFailure):
+        return result
+    return {"success": True, **result.psa_grade.model_dump()}
+
+
+@app.post("/api/detect-card")
+async def detect_card(file: UploadFile = File(...)):
+    """Card boundaries, deskewed crop (base64) and photo quality."""
+    try:
+        result = await card_detection_service.detect_card(normalize_image(await file.read()))
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Card detection error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+    return {
+        "success": True,
+        "card_detected": result["detected"],
+        "boundaries": result["boundaries"],
+        "confidence": result["confidence"],
+        "centered_crop": result["centered_crop"],
+        "quality_score": result["quality_score"],
+        "tilt_angle": result["tilt_angle"],
+    }
+
+
+@app.post("/api/analyze-surface")
+async def analyze_surface(file: UploadFile = File(...)):
+    """Scratches and creases on an image that is already cropped to the card."""
+    try:
+        result = await scratch_detection_service.detect_scratches(normalize_image(await file.read()))
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Surface analysis error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+    return {
+        "success": True,
+        "scratches_detected": result["scratches_found"],
+        "scratch_locations": result["scratch_coords"],
+        "creases_detected": result["creases_found"],
+        "crease_locations": result["crease_coords"],
+        "surface_condition_score": result["condition_score"],
+        "damage_percentage": result["damage_percentage"],
+        "recommendations": result["recommendations"],
+    }
 
 
 @app.post("/api/preprocess-image")
 async def preprocess_image(file: UploadFile = File(...)):
-    """
-    Preprocess image: normalize, enhance, denoise
-    Returns: preprocessed image and enhancement metrics
-    """
+    """Enhanced image (base64) and its quality metrics."""
     try:
-        contents = await file.read()
-        
-        result = await image_processing_service.preprocess(contents)
-        
-        return {
-            "success": True,
-            "processed_image": result["processed"],  # Base64 encoded
-            "contrast": result["contrast"],
-            "brightness": result["brightness"],
-            "sharpness": result["sharpness"],
-            "noise_level": result["noise_level"],
-        }
+        result = await image_processing_service.preprocess(normalize_image(await file.read()))
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Image preprocessing error: {str(e)}")
+        logger.error(f"Image preprocessing error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
-
-
-@app.post("/api/batch-analyze")
-async def batch_analyze(file: UploadFile = File(...)):
-    """
-    Complete analysis pipeline:
-    1. Detect card boundaries
-    2. Center and crop
-    3. Preprocess image
-    4. Analyze surface condition
-    5. Calculate PSA grade
-    6. Generate comprehensive report
-    """
-    try:
-        ensure_services_initialized()
-        contents = await file.read()
-
-        # Handle base64 data URI uploads from mobile clients
-        if isinstance(contents, bytes) and contents.startswith(b"data:"):
-            try:
-                decoded = contents.decode("utf-8")
-                base64_part = decoded.split(",", 1)[1]
-                import base64
-                contents = base64.b64decode(base64_part)
-                logger.info(f"Decoded base64 data URI, decoded size: {len(contents)} bytes")
-            except Exception as e:
-                logger.debug(f"Not a valid data URI (expected): {str(e)}")
-        
-        # Step 1: Detect card
-        detection_result = await card_detection_service.detect_card(contents)
-        
-        if not detection_result["detected"]:
-            return {
-                "success": False,
-                "error": "No card detected in image",
-                "guidance": "Ensure card is visible and well-lit"
-            }
-        
-        # Step 2: Process and crop
-        preprocess_result = await image_processing_service.preprocess(contents)
-
-        # Step 2b: Edge/corner condition
-        edge_corner_result = await image_processing_service.analyze_edges_corners(contents)
-        
-        # Step 3: Analyze surface
-        scratch_result = await scratch_detection_service.detect_scratches(contents)
-
-        # Step 3b: Centering assessment (PSA-style based on printed image)
-        try:
-            centering_result = await image_processing_service.analyze_card_centering(
-                contents,
-                detection_result["boundaries"]
-            )
-            left = centering_result.get("left", 0.0)
-            top = centering_result.get("top", 0.0)
-            right = centering_result.get("right", 0.0)
-            bottom = centering_result.get("bottom", 0.0)
-            centering_score = centering_result.get("score", 0.5)
-        except Exception as e:
-            logger.warning(f"Centering analysis failed: {str(e)}")
-            left = right = top = bottom = 0.0
-            centering_score = 0.5
-        
-        # Step 4: Calculate PSA grade
-        analysis_data = {
-            "surface_condition": {
-                "condition_score": scratch_result["condition_score"],
-                "damage_percentage": scratch_result["damage_percentage"],
-                "scratches_found": scratch_result["scratches_found"],
-                "creases_found": scratch_result["creases_found"],
-            },
-            "image_quality": {
-                "contrast": preprocess_result["contrast"],
-                "brightness": preprocess_result["brightness"],
-                "sharpness": preprocess_result["sharpness"],
-                "noise_level": preprocess_result["noise_level"],
-                "quality_score": detection_result["quality_score"],
-            },
-            "detection": {
-                "tilt_angle": detection_result["tilt_angle"],
-                "confidence": detection_result["confidence"],
-            },
-            "centering": {
-                "left": left,
-                "right": right,
-                "top": top,
-                "bottom": bottom,
-                "score": centering_score,
-            },
-            "edge_corner": {
-                "edge_score": edge_corner_result.get("edge_score", 0.5),
-                "corner_score": edge_corner_result.get("corner_score", 0.5),
-            }
-        }
-        
-        grading_result = psa_grading_service.calculate_grade(analysis_data)
-        
-        # Step 5: Generate comprehensive report
-        return {
-            "success": True,
-            "detection": {
-                "card_detected": True,
-                "confidence": detection_result["confidence"],
-                "boundaries": detection_result["boundaries"],
-                "tilt_angle": detection_result["tilt_angle"],
-            },
-            "centering": {
-                "left": left,
-                "right": right,
-                "top": top,
-                "bottom": bottom,
-                "score": centering_score,
-            },
-            "edge_corner": {
-                "edge_score": edge_corner_result.get("edge_score", 0.5),
-                "corner_score": edge_corner_result.get("corner_score", 0.5),
-            },
-            "image_quality": {
-                "contrast": preprocess_result["contrast"],
-                "brightness": preprocess_result["brightness"],
-                "sharpness": preprocess_result["sharpness"],
-                "noise_level": preprocess_result["noise_level"],
-                "quality_score": detection_result["quality_score"],
-            },
-            "surface_condition": {
-                "condition_score": scratch_result["condition_score"],
-                "scratches_found": scratch_result["scratches_found"],
-                "creases_found": scratch_result["creases_found"],
-                "damage_percentage": scratch_result["damage_percentage"],
-                "recommendations": scratch_result["recommendations"],
-            },
-            "psa_grade": {
-                "grade": grading_result["grade"],
-                "grade_label": grading_result["grade_label"],
-                "confidence": grading_result["confidence"],
-                "overall_score": grading_result["overall_score"],
-                "breakdown": grading_result["breakdown"],
-                "reasoning": grading_result["reasoning"],
-            },
-            "centered_crop": detection_result["centered_crop"],
-            "processed_image": preprocess_result["processed"],
-        }
-    except Exception as e:
-        logger.error(f"Batch analysis error: {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
+    return {
+        "success": True,
+        "processed_image": result["processed"],
+        "contrast": result["contrast"],
+        "brightness": result["brightness"],
+        "sharpness": result["sharpness"],
+        "noise_level": result["noise_level"],
+    }
 
 
 @app.post("/api/debug-detect-card")
 async def debug_detect_card(file: UploadFile = File(...)):
-    """
-    Debug endpoint for card detection
-    Shows detection results and intermediate steps
-    """
+    """Raw detection result, for debugging detection failures."""
+    contents = await file.read()
     try:
-        ensure_services_initialized()
-        contents = await file.read()
-        logger.info(f"[DEBUG] Card detection for file: {file.filename}, size: {len(contents)} bytes")
-        
-        # Run detection
-        result = await card_detection_service.detect_card(contents)
-        
-        # Return detailed results
-        return {
-            "success": True,
-            "detection_result": result,
-            "debug_info": {
-                "file_name": file.filename,
-                "file_size": len(contents),
-                "detected": result["detected"],
-                "confidence": result["confidence"],
-                "quality_score": result["quality_score"],
-                "boundaries": result["boundaries"],
-                "tilt_angle": result["tilt_angle"],
-            }
-        }
+        result = public_detection(await card_detection_service.detect_card(normalize_image(contents)))
     except Exception as e:
-        logger.error(f"Debug detection error: {str(e)}", exc_info=True)
-        return {
-            "success": False,
-            "error": str(e),
-            "error_type": type(e).__name__
-        }
+        logger.error(f"Debug detection error: {e}", exc_info=True)
+        return {"success": False, "error": str(e), "error_type": type(e).__name__}
+    return {
+        "success": True,
+        "detection_result": result,
+        "debug_info": {"file_name": file.filename, "file_size": len(contents)},
+    }
 
 
 if __name__ == "__main__":
     import uvicorn
-    
-    # Run server (reload=False to avoid issues with static module loading)
-    uvicorn.run(
-        app,
-        host="0.0.0.0",
-        port=int(os.getenv("BACKEND_PORT", 8000)),
-        reload=False
-    )
+
+    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("BACKEND_PORT", 8000)), reload=False)
