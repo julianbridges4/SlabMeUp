@@ -1,13 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
-interface Card {
-  id?: string;
-  grade: number;
-  cardName?: string;
-  year?: string;
-  photoUri?: string;
-  scannedDate: string;
-}
+import type { Card } from "../types/card";
 
 const CARDS_KEY = "@slabmeup_cards";
 
