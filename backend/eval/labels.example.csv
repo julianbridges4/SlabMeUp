@@ -1,3 +1,3 @@
-file,grade,notes
-example-raw-card.jpg,8,raw card on a dark table
-example-slabbed-card.heic,9.5,photographed in the PSA slab
+file,cert,grade,card,notes
+example-slabbed-card.heic,12345678,,,photographed in the slab; grade filled in by psa_lookup.py
+example-raw-card.jpg,,8,,raw card photographed before submitting; grade typed in when it came back

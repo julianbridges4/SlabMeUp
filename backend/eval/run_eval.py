@@ -93,6 +93,10 @@ def load_labels(data_dir: Path) -> List[Row]:
             name = (rec.get("file") or "").strip()
             if not name:
                 continue
+            if not (rec.get("grade") or "").strip():
+                hint = " (run eval/psa_lookup.py to fill it from the cert number)" if (rec.get("cert") or "").strip() else ""
+                problems.append(f"line {n}: {name} has no grade yet{hint}")
+                continue
             try:
                 grade = float(rec.get("grade", ""))
             except ValueError:

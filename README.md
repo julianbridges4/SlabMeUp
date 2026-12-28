@@ -78,6 +78,11 @@ The backend tests use synthetic card photos with known geometry (`backend/tests/
    - Slabbed cards are fine; the card is found inside the holder.
    - **Spread the grades:** a mix of 6s through 10s teaches far more than twenty 10s.
 2. **Label them** in `backend/eval/data/labels.csv`, using the format in `backend/eval/labels.example.csv`: the file name, the PSA grade (half grades like 8.5 are fine) and optional notes.
+   - **Slabs:** you can type just the cert number in a `cert` column, leave `grade` empty, and fill in the grades from PSA:
+     1. Put your PSA API token in `backend/.env` as `PSA_API_TOKEN=...`. Git ignores that file. PSA only allows API access for approved accounts, so request access first.
+     2. Run `venv\Scripts\python eval\psa_lookup.py` from `backend`. Add `--dry-run` to preview.
+
+     It fills in the grade and card name, notes qualifiers such as OC (off-center), keeps a backup as `labels.csv.bak`, and caches each answer so no cert is looked up twice.
 3. **Run it** (install `backend/requirements-dev.txt` first):
 
    ```bash
