@@ -73,6 +73,36 @@ Settings a hosted backend should have (see `backend/.env.example`). Set them in 
 - `ANTHROPIC_API_KEY` and `SLABMEUP_GRADER=hybrid`, only to use hybrid grading. Every scan then costs money, which is another reason to set the API key.
 - `MAX_UPLOAD_MB` (default 15).
 
+### Hosting on Google Cloud Run
+
+[backend/deploy-cloudrun.ps1](backend/deploy-cloudrun.ps1) builds the image in Google Cloud and runs it on Cloud Run. Re-run it to deploy each update. At personal-use volume this should stay within Cloud Run's free tier; storing the image costs a few cents a month at most.
+
+1. **Once:**
+   - Create a Google Cloud project with billing turned on (https://console.cloud.google.com).
+   - Set a budget alert on it (Billing → Budgets & alerts), for example $5.
+   - Install the gcloud CLI (https://cloud.google.com/sdk/docs/install) and run `gcloud auth login`.
+2. **Deploy** from PowerShell:
+
+   ```powershell
+   cd backend
+   .\deploy-cloudrun.ps1 -Project your-project-id
+   ```
+
+   The first run turns on the Google Cloud services it needs and creates a random app API key in Secret Manager (`slabmeup-api-key`). It then builds, deploys and checks `/health`, and prints the service URL.
+3. **Point the app at it** in the repo-root `.env`, then restart Expo:
+
+   ```
+   EXPO_PUBLIC_BACKEND_URL=https://slabmeup-backend-....run.app
+   EXPO_PUBLIC_API_KEY=...   # gcloud secrets versions access latest --secret slabmeup-api-key
+   ```
+
+How the service is set up, and why:
+- **Scales to zero.** It costs nothing while idle, but the first scan after a quiet spell waits a few seconds for an instance to start.
+- **One scan per instance (`--concurrency 1`).** The image analysis blocks while it runs, so each instance handles one scan, and Cloud Run starts more instances for more scans.
+- **At most 3 instances (`-MaxInstances`).** This caps both cost and how many scans run at once.
+- **Hybrid grading:** `.\deploy-cloudrun.ps1 -Project your-project-id -Hybrid` turns it on. The first time, it asks for your Anthropic API key without showing it, and stores it in Secret Manager (`anthropic-api-key`). Each scan then costs a few cents.
+- **If the build fails with a permissions error:** some newer projects don't give Cloud Build's service account enough access. The error message names the account and the role it needs; grant that under IAM.
+
 ### Checks
 
 ```bash

@@ -1,0 +1,19 @@
+# What `gcloud run deploy --source backend` uploads to Cloud Build. Without this
+# file gcloud would fall back to .gitignore rules, which live in the repo root
+# and don't apply here, so .env (your secrets) would be uploaded.
+.gcloudignore
+.env
+.env.*
+!.env.example
+venv/
+__pycache__/
+*.pyc
+eval/
+tests/
+models/
+utils/
+*.log
+*.bat
+run_server.py
+run_with_tunnel.py
+requirements-dev.txt

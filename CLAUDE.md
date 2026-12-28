@@ -11,6 +11,7 @@ Expo / React Native app (TypeScript, Expo Router) with a FastAPI + OpenCV backen
 - Run the app: `npm start` (Expo Go) or `npm run web`
 - Run the backend: `backend\run_server.bat`, or `backend\venv\Scripts\python backend\run_server.py`
 - Backend image: `docker build -t slabmeup-backend backend`. Only `main.py`, `schemas.py`, `services/` and `requirements.txt` go in; a new top-level backend module needs a `COPY` line in `backend/Dockerfile`.
+- Deploy: `backend\deploy-cloudrun.ps1 -Project <id>` (Cloud Run). It is outward-facing and the user's account: never run it without being asked. Files that must not be uploaded go in `backend/.gcloudignore` as well as `.dockerignore`.
 - `backend/requirements.txt` must install from scratch (`pip check` clean); the Docker build is the test of that.
 - Python for the backend is `backend/venv` (Python 3.13). The root `.venv` is a stray copy; don't use it.
 
