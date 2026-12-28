@@ -387,22 +387,19 @@ async def batch_analyze(file: UploadFile = File(...)):
         # Step 3: Analyze surface
         scratch_result = await scratch_detection_service.detect_scratches(contents)
 
-        # Step 3b: Centering assessment
+        # Step 3b: Centering assessment (PSA-style based on printed image)
         try:
-            img = Image.open(io.BytesIO(contents))
-            img_w, img_h = img.size
-            bounds = detection_result["boundaries"]
-            left = float(bounds.get("x", 0))
-            top = float(bounds.get("y", 0))
-            width = float(bounds.get("width", 0))
-            height = float(bounds.get("height", 0))
-            right = max(0.0, img_w - (left + width))
-            bottom = max(0.0, img_h - (top + height))
-
-            center_dx = abs(left - right) / img_w if img_w > 0 else 0.0
-            center_dy = abs(top - bottom) / img_h if img_h > 0 else 0.0
-            centering_score = max(0.0, 1.0 - (center_dx + center_dy))
-        except Exception:
+            centering_result = await image_processing_service.analyze_card_centering(
+                contents,
+                detection_result["boundaries"]
+            )
+            left = centering_result.get("left", 0.0)
+            top = centering_result.get("top", 0.0)
+            right = centering_result.get("right", 0.0)
+            bottom = centering_result.get("bottom", 0.0)
+            centering_score = centering_result.get("score", 0.5)
+        except Exception as e:
+            logger.warning(f"Centering analysis failed: {str(e)}")
             left = right = top = bottom = 0.0
             centering_score = 0.5
         

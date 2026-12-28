@@ -284,3 +284,109 @@ class ImageProcessingService:
         except Exception as e:
             logger.error(f"Image encoding failed: {str(e)}")
             return ""
+
+    async def analyze_card_centering(self, image_bytes: bytes, card_boundaries: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Analyze true PSA-style centering based on printed image area within card borders.
+        Detects the inner printed/artwork area and calculates margin balance.
+        
+        Args:
+            image_bytes: Full image data
+            card_boundaries: Card detection result with x, y, width, height
+            
+        Returns:
+            Centering analysis with margins and balance score
+        """
+        try:
+            image = Image.open(io.BytesIO(image_bytes))
+            img_array = np.array(image)
+            
+            if len(img_array.shape) == 3:
+                gray = cv2.cvtColor(img_array, cv2.COLOR_RGB2GRAY)
+            else:
+                gray = img_array
+            
+            # Extract card region from full image
+            bounds = card_boundaries
+            x, y, w, h = int(bounds.get("x", 0)), int(bounds.get("y", 0)), int(bounds.get("width", 0)), int(bounds.get("height", 0))
+            
+            # Safety checks
+            if x < 0 or y < 0 or x + w > gray.shape[1] or y + h > gray.shape[0]:
+                return self._default_centering_result()
+            
+            card_region = gray[y:y+h, x:x+w]
+            
+            # Detect inner printed area using edge detection
+            # The printed area typically has higher contrast at its edges
+            edges = cv2.Canny(card_region, 50, 150)
+            
+            # Apply morphological operations to connect nearby edges
+            kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+            edges = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel, iterations=2)
+            
+            # Find contours to locate the printed image area
+            contours, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            
+            if not contours:
+                return self._default_centering_result()
+            
+            # Find the largest contour (should be the printed area)
+            largest_contour = max(contours, key=cv2.contourArea)
+            x_inner, y_inner, w_inner, h_inner = cv2.boundingRect(largest_contour)
+            
+            # Calculate margins
+            margin_left = x_inner
+            margin_top = y_inner
+            margin_right = w - (x_inner + w_inner)
+            margin_bottom = h - (y_inner + h_inner)
+            
+            # Ensure margins are positive
+            margin_left = max(0, margin_left)
+            margin_top = max(0, margin_top)
+            margin_right = max(0, margin_right)
+            margin_bottom = max(0, margin_bottom)
+            
+            # Calculate centering scores (0-1, where 1 is perfectly centered)
+            # Horizontal centering: balance between left and right margins
+            if margin_left + margin_right > 0:
+                h_diff = abs(margin_left - margin_right) / (margin_left + margin_right)
+                h_centering = max(0.0, 1.0 - h_diff)
+            else:
+                h_centering = 0.5
+            
+            # Vertical centering: balance between top and bottom margins
+            if margin_top + margin_bottom > 0:
+                v_diff = abs(margin_top - margin_bottom) / (margin_top + margin_bottom)
+                v_centering = max(0.0, 1.0 - v_diff)
+            else:
+                v_centering = 0.5
+            
+            # Overall centering score (average of horizontal and vertical)
+            overall_centering = (h_centering + v_centering) / 2.0
+            
+            return {
+                "left": float(margin_left),
+                "right": float(margin_right),
+                "top": float(margin_top),
+                "bottom": float(margin_bottom),
+                "h_centering": float(h_centering),  # 0-1: horizontal balance
+                "v_centering": float(v_centering),  # 0-1: vertical balance
+                "score": float(overall_centering),   # 0-1: overall balance
+                "method": "psa_style"
+            }
+        except Exception as e:
+            logger.error(f"Card centering analysis failed: {str(e)}")
+            return self._default_centering_result()
+    
+    def _default_centering_result(self) -> Dict[str, Any]:
+        """Return default centering result when analysis fails"""
+        return {
+            "left": 0.0,
+            "right": 0.0,
+            "top": 0.0,
+            "bottom": 0.0,
+            "h_centering": 0.5,
+            "v_centering": 0.5,
+            "score": 0.5,
+            "method": "psa_style"
+        }

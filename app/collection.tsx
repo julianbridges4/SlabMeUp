@@ -1,6 +1,7 @@
 import ConfirmModal from "@/src/components/ConfirmModal";
+import CardDefectViewer from "@/src/components/CardDefectViewer";
 import InlineNotice from "@/src/components/InlineNotice";
-import { CardContext } from "@/src/context/CardContext";
+import { CardContext, type Card } from "@/src/context/CardContext";
 import React, { useContext, useEffect, useRef, useState } from "react";
 import {
   Animated,
@@ -51,7 +52,6 @@ export default function CollectionScreen() {
   const animatedPanY = useRef(new Animated.Value(0)).current;
   const lastScaleRef = useRef(1);
   const lastPanRef = useRef({ x: 0, y: 0 });
-  const focalPointRef = useRef({ x: 0, y: 0 });
   const containerDimensionsRef = useRef({ x: 0, y: 0, width: 0, height: 0 });
 
   // Handle pinch gesture (zoom)
@@ -131,6 +131,7 @@ export default function CollectionScreen() {
       animatedPanY.setValue(0);
       lastPanRef.current = { x: 0, y: 0 };
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [zoomScale]);
 
   const getGradeColor = (grade: number) => {
@@ -161,15 +162,6 @@ export default function CollectionScreen() {
     // show inline confirm modal
     setConfirmDeleteId(cardId);
   };
-
-  interface Card {
-    id?: string;
-    photoUri?: string;
-    cardName?: string;
-    year?: string;
-    scannedDate: string;
-    grade: number;
-  }
 
   const CardItem = ({ item }: { item: Card }) => (
     <View style={styles.cardItem}>
@@ -217,18 +209,28 @@ export default function CollectionScreen() {
         <Text style={styles.gradeNumber}>{item.grade}</Text>
         <Text style={styles.gradeLabel}>{getGradeLabel(item.grade)}</Text>
       </View>
-      <TouchableOpacity
-        style={[
-          styles.deleteButton,
-          {
-            width: responsive.deleteButtonSize,
-            height: responsive.deleteButtonSize,
-          },
-        ]}
-        onPress={() => item.id && handleDelete(item.id)}
-      >
-        <Text style={styles.deleteText}>×</Text>
-      </TouchableOpacity>
+      <View style={styles.actionButtons}>
+        {item.aiAnalysis && (
+          <TouchableOpacity
+            style={styles.defectButton}
+            onPress={() => setSelectedCardForDefects(item)}
+          >
+            <Text style={styles.defectButtonText}>👁️</Text>
+          </TouchableOpacity>
+        )}
+        <TouchableOpacity
+          style={[
+            styles.deleteButton,
+            {
+              width: responsive.deleteButtonSize,
+              height: responsive.deleteButtonSize,
+            },
+          ]}
+          onPress={() => item.id && handleDelete(item.id)}
+        >
+          <Text style={styles.deleteText}>×</Text>
+        </TouchableOpacity>
+      </View>
     </View>
   );
 
@@ -237,6 +239,7 @@ export default function CollectionScreen() {
     type: "error" | "success" | "info";
     message: string;
   } | null>(null);
+  const [selectedCardForDefects, setSelectedCardForDefects] = useState<Card | null>(null);
 
   if (cards.length === 0) {
     return (
@@ -358,6 +361,21 @@ export default function CollectionScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* Defect Viewer Modal */}
+      <Modal
+        visible={!!selectedCardForDefects}
+        transparent={false}
+        animationType="slide"
+        onRequestClose={() => setSelectedCardForDefects(null)}
+      >
+        {selectedCardForDefects && (
+          <CardDefectViewer
+            card={selectedCardForDefects}
+            onClose={() => setSelectedCardForDefects(null)}
+          />
+        )}
+      </Modal>
     </View>
   );
 }
@@ -419,10 +437,28 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     marginTop: 2,
   },
+  actionButtons: {
+    flexDirection: "row",
+    gap: 0,
+  },
+  defectButton: {
+    justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: "#51cf66",
+    minWidth: 44,
+    minHeight: 80,
+    paddingHorizontal: 8,
+  },
+  defectButtonText: {
+    fontSize: 20,
+  },
   deleteButton: {
     justifyContent: "center",
     alignItems: "center",
     backgroundColor: "#ff6b6b",
+    minWidth: 44,
+    minHeight: 80,
+    paddingHorizontal: 8,
   },
   deleteText: {
     color: "#fff",
