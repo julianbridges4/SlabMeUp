@@ -42,11 +42,10 @@ class ScratchDetectionService:
             else:
                 gray = img_array
             
-            # Detect scratches
-            scratches = self._detect_line_defects(gray)
-            
-            # Detect creases
-            creases = self._detect_creases(gray)
+            # The card's own edge (and any background sliver from deskewing) reads as a
+            # long thin line; edge wear is the edge check's job, not surface damage.
+            scratches = self._away_from_rim(self._detect_line_defects(gray), gray.shape)
+            creases = self._away_from_rim(self._detect_creases(gray), gray.shape)
             
             # Analyze surface condition
             condition_score, damage_percentage = self._analyze_surface_condition(
@@ -71,6 +70,13 @@ class ScratchDetectionService:
             logger.error(f"Scratch detection failed: {str(e)}")
             raise
     
+    RIM_FRACTION = 0.04
+
+    def _away_from_rim(self, defects: List[Dict[str, float]], shape) -> List[Dict[str, float]]:
+        h, w = shape[:2]
+        mx, my = w * self.RIM_FRACTION, h * self.RIM_FRACTION
+        return [d for d in defects if mx <= d["x"] <= w - mx and my <= d["y"] <= h - my]
+
     def _detect_line_defects(self, gray: np.ndarray) -> List[Dict[str, float]]:
         """
         Detect scratches using Hough line detection
