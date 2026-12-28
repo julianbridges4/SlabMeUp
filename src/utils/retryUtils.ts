@@ -6,6 +6,8 @@ interface RetryConfig {
   initialDelayMs: number;
   maxDelayMs: number;
   backoffMultiplier: number;
+  /** Return false to stop retrying for this error (e.g. a 4xx response). */
+  shouldRetry?: (error: unknown) => boolean;
 }
 
 const DEFAULT_RETRY_CONFIG: RetryConfig = {
@@ -42,6 +44,10 @@ export async function retryWithBackoff<T>(
         `[Retry] ${operationName} - Attempt ${attempt} failed:`,
         lastError.message,
       );
+
+      if (finalConfig.shouldRetry && !finalConfig.shouldRetry(error)) {
+        break;
+      }
 
       if (attempt < finalConfig.maxAttempts) {
         console.log(`[Retry] Waiting ${delay}ms before retry...`);

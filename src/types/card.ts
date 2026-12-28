@@ -1,34 +1,45 @@
 // Card as stored on the device, including the AI analysis saved with it.
 
+import type { SubScore } from "./analysis";
+
+// Positions are fractions (0-1) of the card crop's width/height, so they can be
+// drawn over the crop at any display size.
 export interface DefectCoord {
   x: number;
   y: number;
-  severity: number;  // 0-1 scale
-  length?: number;   // For scratches
-  width?: number;    // For creases
+  severity: number; // 0-1
+  length?: number; // scratches: fraction of crop width
+  width?: number; // creases: fraction of crop width
 }
 
 export interface CenteringData {
+  // Border widths as fractions of the crop's width (left/right) or height (top/bottom)
   left: number;
   right: number;
   top: number;
   bottom: number;
-  score: number;  // 0-1 scale (overall)
-  h_centering?: number;  // 0-1 scale (horizontal balance)
-  v_centering?: number;  // 0-1 scale (vertical balance)
+  score: number | null; // null = not measured (e.g. full-bleed card)
+  h_centering?: number | null; // 0-1 horizontal balance
+  v_centering?: number | null; // 0-1 vertical balance
 }
 
 export interface EdgeCornerData {
-  edge_score: number;  // 0-1 scale
-  corner_score: number;  // 0-1 scale
+  edge_score: number | null;
+  corner_score: number | null;
 }
 
 export interface AIAnalysisData {
+  // "crop-fraction": positions are 0-1 of the crop (current format). Analyses saved
+  // before this field existed used photo pixels and have no defect positions.
+  coordinates?: "crop-fraction";
+  cropAspectRatio?: number; // crop width / height
+  aiGrade?: number; // what the AI suggested, before any user change
+  unassessed?: SubScore[];
   surfaceDefects: {
     scratches: DefectCoord[];
     creases: DefectCoord[];
-    conditionScore: number;  // 0-1 scale
-    damagePercentage: number;  // 0-100
+    conditionScore: number; // 0-1
+    damagePercentage: number; // 0-100
   };
   centering: CenteringData;
   edgeCorner: EdgeCornerData;
@@ -46,7 +57,8 @@ export interface Card {
   grade: number;
   cardName?: string;
   year?: string;
-  photoUri?: string;
+  photoUri?: string; // the full photo
+  cropUri?: string; // the deskewed card the analysis positions refer to
   scannedDate: string;
-  aiAnalysis?: AIAnalysisData;  // Optional AI analysis data
+  aiAnalysis?: AIAnalysisData;
 }

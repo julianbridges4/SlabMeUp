@@ -24,20 +24,19 @@ export function AnalysisResults({ analysis }: AnalysisResultsProps) {
   )
     ? surface_condition.recommendations
     : [];
-  const scoreToTen = (value?: number) => {
-    if (typeof value !== "number") return "—";
+  // Scores are 0-1; shown on the 1-10 scale. null = the check couldn't run.
+  const scoreToTen = (value: number | null | undefined) => {
+    if (typeof value !== "number") return "not assessed";
     const clamped = Math.max(0, Math.min(1, value));
-    const raw = 1 + clamped * 9; // 1-10 scale
-    const rounded = Math.round(raw * 2) / 2; // .5 increments
+    const rounded = Math.round((1 + clamped * 9) * 2) / 2; // .5 steps
     return rounded.toFixed(1);
   };
-  const breakdown = psa_grade?.breakdown || {};
-  const getScore = (value?: number, fallback?: number) =>
-    typeof value === "number"
-      ? value
-      : typeof fallback === "number"
-        ? fallback
-        : undefined;
+  const categories: [string, keyof typeof psa_grade.breakdown][] = [
+    ["Surface", "surface_condition"],
+    ["Centering", "centering"],
+    ["Corners", "corner"],
+    ["Edges", "edge"],
+  ];
 
   return (
     <View style={styles.analysisContainer}>
@@ -84,42 +83,11 @@ export function AnalysisResults({ analysis }: AnalysisResultsProps) {
       {/* Category Ratings */}
       <View style={styles.resultSection}>
         <Text style={styles.resultLabel}>Grading Categories (1–10)</Text>
-        <Text style={styles.resultSmall}>
-          Surface:{" "}
-          {scoreToTen(
-            getScore(
-              surface_condition?.condition_score,
-              breakdown.surface_condition,
-            ),
-          )}
-        </Text>
-        <Text style={styles.resultSmall}>
-          Centering:{" "}
-          {scoreToTen(
-            getScore(
-              analysis.centering?.score,
-              breakdown.centering,
-            ),
-          )}
-        </Text>
-        <Text style={styles.resultSmall}>
-          Corners:{" "}
-          {scoreToTen(
-            getScore(
-              analysis.edge_corner?.corner_score,
-              breakdown.corner,
-            ),
-          )}
-        </Text>
-        <Text style={styles.resultSmall}>
-          Edges:{" "}
-          {scoreToTen(
-            getScore(
-              analysis.edge_corner?.edge_score,
-              breakdown.edge,
-            ),
-          )}
-        </Text>
+        {categories.map(([name, key]) => (
+          <Text key={key} style={styles.resultSmall}>
+            {name}: {scoreToTen(psa_grade.breakdown[key])}
+          </Text>
+        ))}
       </View>
 
       {/* Image Quality */}

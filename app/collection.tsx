@@ -142,13 +142,13 @@ export default function CollectionScreen() {
 
   const CardItem = ({ item }: { item: Card }) => (
     <View style={styles.cardItem}>
-      {item.photoUri && (
+      {(item.cropUri ?? item.photoUri) && (
         <TouchableOpacity
-          onPress={() => setZoomedImageUri(item.photoUri || null)}
+          onPress={() => setZoomedImageUri(item.cropUri ?? item.photoUri ?? null)}
           activeOpacity={0.7}
         >
           <Image
-            source={{ uri: item.photoUri }}
+            source={{ uri: item.cropUri ?? item.photoUri }}
             style={[
               styles.cardImage,
               {

@@ -1,4 +1,5 @@
 import React, { createContext, ReactNode, useCallback, useState } from "react";
+import { deleteCardImages } from "../utils/cardImages";
 import { deleteCard, getCards, saveCard, updateCard } from "../utils/storage";
 
 import type { Card } from "../types/card";
@@ -65,8 +66,10 @@ export const CardProvider: React.FC<CardProviderProps> = ({ children }) => {
 
   const removeCard = useCallback(async (cardId: string) => {
     try {
+      const removed = (await getCards()).find((card) => card.id === cardId);
       const updatedCards = await deleteCard(cardId);
       setCards(updatedCards);
+      if (removed) await deleteCardImages(removed);
     } catch (error) {
       console.error("Error removing card:", error);
       throw error;

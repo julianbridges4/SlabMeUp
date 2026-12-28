@@ -1,10 +1,11 @@
 import { CameraView, useCameraPermissions } from "expo-camera";
 import React, { useContext, useEffect, useRef, useState } from "react";
 import {
-    Pressable,
+    Platform,
     ScrollView,
     StyleSheet,
     Text,
+    TextInput,
     TouchableOpacity,
     View,
     useWindowDimensions,
@@ -15,6 +16,7 @@ import { AnalyzingIndicator } from "../src/components/scan/AnalyzingIndicator";
 import { CardContext } from "../src/context/CardContext";
 import type { CardAnalysis } from "../src/types/analysis";
 import { extractAIAnalysisData } from "../src/utils/analysisMapping";
+import { persistCardImages } from "../src/utils/cardImages";
 import { mlBackendService } from "../src/utils/mlBackendService";
 
 export default function ScanScreen() {
@@ -29,114 +31,48 @@ export default function ScanScreen() {
   const [analyzing, setAnalyzing] = useState(false);
   const [analysis, setAnalysis] = useState<CardAnalysis | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [capturing, setCapturing] = useState(false);
+  const [saving, setSaving] = useState(false);
   const { width: windowWidth } = useWindowDimensions();
 
-  // Create responsive styles based on window dimensions
-  const getResponsiveStyles = () => {
-    const cardFrameWidth = Math.min(windowWidth * 0.85, 350);
-    const cardFrameHeight = cardFrameWidth * 1.4; // Maintain 280:400 aspect ratio
-    const baseFontSize = windowWidth / 30;
-    const isSmallScreen = windowWidth < 375;
-
-    return {
-      cardFrameWidth,
-      cardFrameHeight,
-      baseFontSize: Math.max(12, baseFontSize),
-      smallFontSize: Math.max(10, windowWidth / 40),
-      largeFontSize: Math.max(18, windowWidth / 20),
-      headingFontSize: Math.max(20, windowWidth / 18),
-      padding: isSmallScreen ? 12 : 16,
-      largeGradeFontSize: cardFrameWidth > 300 ? 48 : 36,
-    };
-  };
-
-  const responsive = getResponsiveStyles();
+  // Card guide frame in the camera view (2.5 x 3.5 in card, slightly taller for margin)
+  const cardFrameWidth = Math.min(windowWidth * 0.85, 350);
+  const cardFrameHeight = cardFrameWidth * 1.4;
 
   useEffect(() => {
     if (!permission?.granted) {
       requestPermission();
     }
-    // Don't check backend on app load - check only when user tries to scan
-    // This prevents app from hanging on load
   }, [permission, requestPermission]);
 
   const takePicture = async () => {
-    console.log("takePicture called, cameraRef.current:", !!cameraRef.current);
-    if (cameraRef.current) {
-      try {
-        console.log("Calling takePictureAsync...");
-        const photo = await cameraRef.current.takePictureAsync();
-        console.log("Photo captured:", photo?.uri);
-        // Note: The photo will be mirrored due to the scaleX transform on the camera
-        // We're keeping it this way as it's more natural for users to see the correct
-        // preview and capture naturally. The backend processes it correctly.
-        setPhotoUri(photo!.uri);
-        // Try to analyze with backend, fallback to manual grading if unavailable
-        const ok = await analyzeCard(photo.uri);
-        console.log("Analysis result:", ok);
-        if (ok) {
-          setHasPhoto(true);
-        } else {
-          // Backend unavailable - show manual grading immediately
-          setHasPhoto(true);
-        }
-      } catch (error) {
-        console.error("takePicture error:", error);
-        setAnalysisError("Failed to take photo");
-      }
-    } else {
-      console.log("Camera ref not available");
+    if (!cameraRef.current || capturing) return;
+    setCapturing(true);
+    setAnalysisError(null);
+    try {
+      const photo = await cameraRef.current.takePictureAsync();
+      setPhotoUri(photo.uri);
+      setHasPhoto(true); // show the analyzing view right away
+      await analyzeCard(photo.uri);
+    } catch (error) {
+      console.error("takePicture error:", error);
+      setAnalysisError("Failed to take photo");
+    } finally {
+      setCapturing(false);
     }
   };
 
-  const analyzeCard = async (uri: string): Promise<boolean> => {
-    setAnalysisError(null);
+  const analyzeCard = async (uri: string) => {
     setAnalyzing(true);
-    console.log("Starting card analysis...");
     try {
-      const result = await mlBackendService.analyzeCard(uri);
-      console.log("Raw analysis result:", result);
-      console.log("Result type:", typeof result);
-      console.log("Result.success:", result?.success);
-      console.log("Result.psa_grade:", result?.psa_grade);
-
-      if (result && result.success) {
-        setAnalysis(result as any);
-        // Automatically set the AI-generated grade
-        if (result.psa_grade && result.psa_grade.grade) {
-          setGrade(result.psa_grade.grade);
-          console.log(
-            `✅ AI Grade: ${result.psa_grade.grade} (${result.psa_grade.grade_label}) - Confidence: ${(result.psa_grade.confidence * 100).toFixed(0)}%`,
-          );
-        } else {
-          console.warn("No PSA grade found in result:", result);
-        }
-        return true;
+      const outcome = await mlBackendService.analyzeCard(uri);
+      if (outcome.ok) {
+        setAnalysis(outcome.analysis);
+        setGrade(outcome.analysis.psa_grade.grade);
       } else {
-        console.error(
-          "Analysis failed - result.success is false or null",
-          result,
-        );
-        const msg =
-          (result && (result as any).error) ||
-          "Could not analyze card. Please try again.";
-        if (typeof msg === "string" && msg.toLowerCase().includes("no card")) {
-          setAnalysisError(
-            "No card detected — ensure the card is fully visible, centered, and well-lit.",
-          );
-        } else {
-          setAnalysisError(msg as string);
-        }
-        return false;
+        // Manual grading still works; tell the user why there's no AI grade
+        setAnalysisError(outcome.message);
       }
-    } catch (error: unknown) {
-      console.error("❌ Analysis error:", error);
-      if (error instanceof Error) {
-        console.error("Error message:", error.message);
-        console.error("Error stack:", error.stack);
-      }
-      setAnalysisError("Analysis error occurred. Please try again.");
-      return false;
     } finally {
       setAnalyzing(false);
     }
@@ -147,22 +83,24 @@ export default function ScanScreen() {
       setAnalysisError("Please select a grade");
       return;
     }
-
+    if (saving) return;
+    setSaving(true);
     try {
-      const newCard = {
+      const images = await persistCardImages(photoUri, analysis?.centered_crop);
+      await addCard({
         grade,
-        cardName,
-        year,
-        photoUri: photoUri ?? undefined,
+        cardName: cardName.trim() || undefined,
+        year: year.trim() || undefined,
+        ...images,
         scannedDate: new Date().toISOString(),
-        // Include AI analysis data if available
         aiAnalysis: analysis ? extractAIAnalysisData(analysis) : undefined,
-      };
-      await addCard(newCard);
+      });
       resetForm();
-      setAnalysisError(null); // Clear any previous errors
-    } catch {
+    } catch (error) {
+      console.error("Failed to save card:", error);
       setAnalysisError("Failed to save card");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -173,6 +111,7 @@ export default function ScanScreen() {
     setPhotoUri(null);
     setHasPhoto(false);
     setAnalysis(null);
+    setAnalysisError(null);
   };
 
   if (!permission?.granted) {
@@ -189,14 +128,18 @@ export default function ScanScreen() {
   return (
     <View style={styles.container}>
       {!hasPhoto && (
-        <CameraView ref={cameraRef} style={styles.camera} facing="back">
+        <CameraView
+          ref={cameraRef}
+          style={[styles.camera, Platform.OS === "web" && styles.cameraMirrored]}
+          facing="back"
+        >
           <View style={styles.cameraOverlay}>
             <View
               style={[
                 styles.cardFrame,
                 {
-                  width: responsive.cardFrameWidth,
-                  height: responsive.cardFrameHeight,
+                  width: cardFrameWidth,
+                  height: cardFrameHeight,
                 },
               ]}
             />
@@ -220,9 +163,10 @@ export default function ScanScreen() {
             <TouchableOpacity
               style={[
                 styles.captureButton,
-                analyzing && styles.captureButtonDisabled,
+                capturing && styles.captureButtonDisabled,
               ]}
               onPress={takePicture}
+              disabled={capturing}
               activeOpacity={0.7}
             >
               <Text style={styles.captureButtonText}>📸 Capture Card</Text>
@@ -235,6 +179,9 @@ export default function ScanScreen() {
           <AnalyzingIndicator />
         ) : (
           <>
+            {analysisError && (
+              <Text style={styles.errorText}>{analysisError}</Text>
+            )}
             <AnalysisResults analysis={analysis} />
 
             <Text style={styles.gradeTitle}>
@@ -249,14 +196,25 @@ export default function ScanScreen() {
 
             <View style={styles.inputContainer}>
               <Text style={styles.label}>Card Name</Text>
-              <Pressable style={styles.input}>
-                <Text style={styles.inputText}>{cardName || "Optional"}</Text>
-              </Pressable>
+              <TextInput
+                style={[styles.input, styles.inputText]}
+                value={cardName}
+                onChangeText={setCardName}
+                placeholder="Optional"
+                placeholderTextColor="#666"
+                returnKeyType="next"
+              />
 
               <Text style={styles.label}>Year</Text>
-              <Pressable style={styles.input}>
-                <Text style={styles.inputText}>{year || "Optional"}</Text>
-              </Pressable>
+              <TextInput
+                style={[styles.input, styles.inputText]}
+                value={year}
+                onChangeText={setYear}
+                placeholder="Optional"
+                placeholderTextColor="#666"
+                keyboardType="number-pad"
+                maxLength={4}
+              />
             </View>
 
             <View style={styles.buttonRow}>
@@ -267,10 +225,11 @@ export default function ScanScreen() {
                 <Text style={styles.buttonText}>Retake</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.button, styles.primaryButton]}
+                style={[styles.button, styles.primaryButton, saving && styles.captureButtonDisabled]}
                 onPress={handleGradeSubmit}
+                disabled={saving}
               >
-                <Text style={styles.buttonText}>Submit Grade</Text>
+                <Text style={styles.buttonText}>{saving ? "Saving..." : "Submit Grade"}</Text>
               </TouchableOpacity>
             </View>
           </>
@@ -291,7 +250,10 @@ const styles = StyleSheet.create({
   },
   camera: {
     flex: 1,
-    scaleX: -1, // Mirror the camera preview to correct mirroring on web
+  },
+  cameraMirrored: {
+    // Webcams face the user; mirroring the preview makes moving the card feel natural
+    transform: [{ scaleX: -1 }],
   },
   cameraOverlay: {
     flex: 1,

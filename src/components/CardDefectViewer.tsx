@@ -29,7 +29,8 @@ const CardDefectViewer: React.FC<CardDefectViewerProps> = ({ card, onClose }) =>
   const { width: windowWidth } = useWindowDimensions();
   const analysis = card.aiAnalysis;
 
-  if (!card.photoUri) {
+  const imageUri = card.cropUri ?? card.photoUri;
+  if (!imageUri) {
     return (
       <View style={styles.container}>
         <Text style={styles.errorText}>No image available</Text>
@@ -45,18 +46,15 @@ const CardDefectViewer: React.FC<CardDefectViewerProps> = ({ card, onClose }) =>
     );
   }
 
-  // Calculate responsive dimensions
+  // Positions are fractions of the card crop. Older saved analyses (photo pixels,
+  // no crop) can't be placed, so their overlays are hidden.
+  const hasPositions =
+    analysis.coordinates === "crop-fraction" && !!card.cropUri;
   const imageWidth = Math.min(windowWidth - 32, 400);
-  const imageHeight = imageWidth * 1.4; // Card aspect ratio
+  const imageHeight = imageWidth / (analysis.cropAspectRatio ?? 2.5 / 3.5);
 
-  // Estimate original image size for coordinate scaling
-  // Standard card ratio is approximately 2.8" x 4" = 280:400 = 0.7 aspect ratio
-  const estimatedOriginalWidth = 1200;
-  const estimatedOriginalHeight = estimatedOriginalWidth / (imageWidth / imageHeight);
-
-  // Calculate scale factors to map original coordinates to display coordinates
-  const scaleX = imageWidth / estimatedOriginalWidth;
-  const scaleY = imageHeight / estimatedOriginalHeight;
+  const outOfTen = (value: number | null | undefined) =>
+    typeof value === "number" ? `${(value * 10).toFixed(1)}/10` : "Not assessed";
 
   // Render surface defects (scratches and creases) as boxes
   const renderDefectBoxes = () => {
@@ -71,8 +69,8 @@ const CardDefectViewer: React.FC<CardDefectViewerProps> = ({ card, onClose }) =>
         {allDefects.map((defect, idx) => {
           // Calculate box dimensions and position
           const boxSize = 40; // Size of the box around defect
-          const left = Math.max(0, (defect.x * scaleX) - boxSize / 2);
-          const top = Math.max(0, (defect.y * scaleY) - boxSize / 2);
+          const left = Math.max(0, defect.x * imageWidth - boxSize / 2);
+          const top = Math.max(0, defect.y * imageHeight - boxSize / 2);
 
           return (
             <View
@@ -103,20 +101,15 @@ const CardDefectViewer: React.FC<CardDefectViewerProps> = ({ card, onClose }) =>
 
   // Render centering guide lines
   const renderCenteringGuides = () => {
-    if (!analysis?.centering) {
+    if (analysis.centering.score === null) {
       return null;
     }
 
     const { left, right, top, bottom } = analysis.centering;
-    
-    // Scale margins from original image to display size
-    // Assuming card height is 1715 pixels in original
-    const scaleFactor = imageHeight / 1715;
-    
-    const scaledLeft = left * scaleFactor;
-    const scaledRight = right * scaleFactor;
-    const scaledTop = top * scaleFactor;
-    const scaledBottom = bottom * scaleFactor;
+    const scaledLeft = left * imageWidth;
+    const scaledRight = right * imageWidth;
+    const scaledTop = top * imageHeight;
+    const scaledBottom = bottom * imageHeight;
 
     return (
       <View style={[styles.overlayContainer, { width: imageWidth, height: imageHeight }]}>
@@ -313,6 +306,7 @@ const CardDefectViewer: React.FC<CardDefectViewerProps> = ({ card, onClose }) =>
 
   // Render overlay based on selected category
   const renderOverlay = () => {
+    if (!hasPositions) return null;
     switch (selectedCategory) {
       case "surface":
         return renderDefectBoxes();
@@ -398,11 +392,13 @@ const CardDefectViewer: React.FC<CardDefectViewerProps> = ({ card, onClose }) =>
                 <Text style={styles.defectSectionTitle}>
                   Scratches ({scratches.length})
                 </Text>
-                {scratches.map((scratch: any, idx: number) => (
+                {scratches.map((scratch, idx) => (
                   <View key={idx} style={styles.defectItem}>
                     <Text style={styles.defectItemText}>
                       • Severity: {(scratch.severity * 100).toFixed(0)}%{" "}
-                      {scratch.length && `| Length: ${scratch.length.toFixed(0)}px`}
+                      {scratch.length
+                        ? `| Length: ${(scratch.length * 100).toFixed(0)}% of card width`
+                        : ""}
                     </Text>
                   </View>
                 ))}
@@ -414,11 +410,13 @@ const CardDefectViewer: React.FC<CardDefectViewerProps> = ({ card, onClose }) =>
                 <Text style={styles.defectSectionTitle}>
                   Creases ({creases.length})
                 </Text>
-                {creases.map((crease: any, idx: number) => (
+                {creases.map((crease, idx) => (
                   <View key={idx} style={styles.defectItem}>
                     <Text style={styles.defectItemText}>
                       • Severity: {(crease.severity * 100).toFixed(0)}%{" "}
-                      {crease.width && `| Width: ${crease.width.toFixed(0)}px`}
+                      {crease.width
+                        ? `| Width: ${(crease.width * 100).toFixed(0)}% of card width`
+                        : ""}
                     </Text>
                   </View>
                 ))}
@@ -436,8 +434,23 @@ const CardDefectViewer: React.FC<CardDefectViewerProps> = ({ card, onClose }) =>
 
   const renderCenteringInfo = () => {
     const { left, right, top, bottom, score, h_centering, v_centering } = analysis.centering;
-    const hCentering = h_centering || score;
-    const vCentering = v_centering || score;
+    const hCentering = h_centering ?? score;
+    const vCentering = v_centering ?? score;
+    // Each side's share of its pair, e.g. 38 / 62
+    const split = (a: number, b: number) =>
+      a + b > 0 ? Math.round((100 * a) / (a + b)) : 0;
+
+    if (score === null) {
+      return (
+        <View style={styles.defectPanel}>
+          <Text style={styles.defectPanelTitle}>Centering</Text>
+          <Text style={styles.noDefectsText}>
+            Not assessed: no even border was found. Full-bleed cards can&apos;t be
+            measured this way.
+          </Text>
+        </View>
+      );
+    }
 
     return (
       <View style={styles.defectPanel}>
@@ -447,7 +460,7 @@ const CardDefectViewer: React.FC<CardDefectViewerProps> = ({ card, onClose }) =>
           <View style={styles.scoreRow}>
             <Text style={styles.scoreLabel}>Overall Centering:</Text>
             <Text style={styles.scoreValue}>
-              {(score * 10).toFixed(1)}/10
+              {outOfTen(score)}
             </Text>
           </View>
         </View>
@@ -461,12 +474,12 @@ const CardDefectViewer: React.FC<CardDefectViewerProps> = ({ card, onClose }) =>
                 <View
                   style={[
                     styles.scoreBarFill,
-                    { width: `${hCentering * 100}%` },
+                    { width: `${(hCentering ?? 0) * 100}%` },
                   ]}
                 />
               </View>
               <Text style={styles.breakdownValue}>
-                {(hCentering * 10).toFixed(1)}/10
+                {outOfTen(hCentering)}
               </Text>
             </View>
 
@@ -476,26 +489,26 @@ const CardDefectViewer: React.FC<CardDefectViewerProps> = ({ card, onClose }) =>
                 <View
                   style={[
                     styles.scoreBarFill,
-                    { width: `${vCentering * 100}%` },
+                    { width: `${(vCentering ?? 0) * 100}%` },
                   ]}
                 />
               </View>
               <Text style={styles.breakdownValue}>
-                {(vCentering * 10).toFixed(1)}/10
+                {outOfTen(vCentering)}
               </Text>
             </View>
           </View>
         </View>
 
         <View style={styles.centeringDetails}>
-          <Text style={styles.detailsTitle}>Printed Image Margins (px):</Text>
+          <Text style={styles.detailsTitle}>Border split (%):</Text>
 
           <View style={styles.borderGrid}>
             <View style={styles.borderRow}>
               <View style={styles.borderCell}>
                 <Text style={styles.borderCellLabel}>Top</Text>
                 <Text style={styles.borderCellValue}>
-                  {Math.round(top)}
+                  {split(top, bottom)}
                 </Text>
               </View>
             </View>
@@ -504,14 +517,14 @@ const CardDefectViewer: React.FC<CardDefectViewerProps> = ({ card, onClose }) =>
               <View style={styles.borderCell}>
                 <Text style={styles.borderCellLabel}>Left</Text>
                 <Text style={styles.borderCellValue}>
-                  {Math.round(left)}
+                  {split(left, right)}
                 </Text>
               </View>
               <Text style={styles.cardIcon}>🎴</Text>
               <View style={styles.borderCell}>
                 <Text style={styles.borderCellLabel}>Right</Text>
                 <Text style={styles.borderCellValue}>
-                  {Math.round(right)}
+                  {split(right, left)}
                 </Text>
               </View>
             </View>
@@ -520,7 +533,7 @@ const CardDefectViewer: React.FC<CardDefectViewerProps> = ({ card, onClose }) =>
               <View style={styles.borderCell}>
                 <Text style={styles.borderCellLabel}>Bottom</Text>
                 <Text style={styles.borderCellValue}>
-                  {Math.round(bottom)}
+                  {split(bottom, top)}
                 </Text>
               </View>
             </View>
@@ -548,7 +561,7 @@ const CardDefectViewer: React.FC<CardDefectViewerProps> = ({ card, onClose }) =>
           <View style={styles.scoreRow}>
             <Text style={styles.scoreLabel}>Corner Score:</Text>
             <Text style={styles.scoreValue}>
-              {(corner_score * 10).toFixed(1)}/10
+              {outOfTen(corner_score)}
             </Text>
           </View>
         </View>
@@ -591,7 +604,7 @@ const CardDefectViewer: React.FC<CardDefectViewerProps> = ({ card, onClose }) =>
           <View style={styles.scoreRow}>
             <Text style={styles.scoreLabel}>Edge Score:</Text>
             <Text style={styles.scoreValue}>
-              {(edge_score * 10).toFixed(1)}/10
+              {outOfTen(edge_score)}
             </Text>
           </View>
         </View>
@@ -657,7 +670,7 @@ const CardDefectViewer: React.FC<CardDefectViewerProps> = ({ card, onClose }) =>
         {/* Card Image */}
         <View style={styles.cardImageContainer}>
           <Image
-            source={{ uri: card.photoUri }}
+            source={{ uri: imageUri }}
             style={{
               width: imageWidth,
               height: imageHeight,
@@ -670,8 +683,17 @@ const CardDefectViewer: React.FC<CardDefectViewerProps> = ({ card, onClose }) =>
           {/* Visual Overlay for Defects/Guides */}
           {renderOverlay()}
 
+          {!hasPositions && (
+            <View style={styles.overlayIndicator}>
+              <Text style={styles.overlayIndicatorText}>
+                Re-scan this card to see where defects are
+              </Text>
+            </View>
+          )}
+
           {/* Defect Overlay Indicator */}
-          {selectedCategory === "surface" &&
+          {hasPositions &&
+            selectedCategory === "surface" &&
             card.aiAnalysis?.surfaceDefects &&
             (card.aiAnalysis.surfaceDefects.scratches.length > 0 ||
               card.aiAnalysis.surfaceDefects.creases.length > 0) && (
