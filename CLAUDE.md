@@ -10,6 +10,8 @@ Expo / React Native app (TypeScript, Expo Router) with a FastAPI + OpenCV backen
 - Accuracy on real graded cards: `backend\venv\Scripts\python backend/eval/run_eval.py` (photos + labels.csv in `backend/eval/data/`). Re-run it before and after any change to detection or scoring, and compare the summaries.
 - Run the app: `npm start` (Expo Go) or `npm run web`
 - Run the backend: `backend\run_server.bat`, or `backend\venv\Scripts\python backend\run_server.py`
+- Backend image: `docker build -t slabmeup-backend backend`. Only `main.py`, `schemas.py`, `services/` and `requirements.txt` go in; a new top-level backend module needs a `COPY` line in `backend/Dockerfile`.
+- `backend/requirements.txt` must install from scratch (`pip check` clean); the Docker build is the test of that.
 - Python for the backend is `backend/venv` (Python 3.13). The root `.venv` is a stray copy; don't use it.
 
 Run the typecheck and lint after any frontend change, and the backend tests after any backend change.

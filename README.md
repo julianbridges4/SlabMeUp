@@ -57,6 +57,22 @@ run_server.bat                 # serves on 0.0.0.0:8000; API docs at /docs
 
 To reach the backend from a phone outside your network, install `pyngrok` (`venv\Scripts\pip install pyngrok`), run `venv\Scripts\python run_with_tunnel.py`, and put the printed URL into `EXPO_PUBLIC_BACKEND_URL`.
 
+### Backend in Docker (what a host runs)
+
+[backend/Dockerfile](backend/Dockerfile) builds the image any container host can run. It listens on `$PORT` (default 8000) and runs in production mode: the `/docs` page is off.
+
+```bash
+cd backend
+docker build -t slabmeup-backend .
+docker run -p 8000:8000 -e SLABMEUP_API_KEY=pick-a-long-random-string slabmeup-backend
+```
+
+Settings a hosted backend should have (see `backend/.env.example`). Set them in the host's dashboard; never bake them into the image:
+- `SLABMEUP_API_KEY`: when set, every `/api/` request needs the header `X-API-Key`. Put the same value in the app's `EXPO_PUBLIC_API_KEY`. The key ships inside the app, so it keeps out casual traffic and scanners, not a determined attacker.
+- `ALLOWED_ORIGINS`: the web app's URL, if you host the web version. The phone app doesn't need it.
+- `ANTHROPIC_API_KEY` and `SLABMEUP_GRADER=hybrid`, only to use hybrid grading. Every scan then costs money, which is another reason to set the API key.
+- `MAX_UPLOAD_MB` (default 15).
+
 ### Checks
 
 ```bash

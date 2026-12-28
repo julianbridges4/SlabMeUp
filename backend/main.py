@@ -9,13 +9,15 @@ import base64
 import io
 import logging
 import os
+import secrets
 from typing import Any, Dict, Optional, Union
 
 import cv2
 import numpy as np
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from schemas import AnalysisFailure, BatchAnalyzeResponse
@@ -30,19 +32,55 @@ load_dotenv()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+# ---------------------------------------------------------------------------
+# Settings (environment variables; see .env.example). The defaults suit running
+# on your own PC; a hosted backend should set all of these.
+# ---------------------------------------------------------------------------
+
+PRODUCTION = os.getenv("ENVIRONMENT", "development").strip().lower() == "production"
+# When set, every /api/ request needs the header `X-API-Key: <this value>`.
+API_KEY = os.getenv("SLABMEUP_API_KEY", "").strip()
+# Comma-separated origins allowed to call the API from a browser (the web app). "*" = any.
+ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",") if o.strip()]
+MAX_UPLOAD_BYTES = int(float(os.getenv("MAX_UPLOAD_MB", "15")) * 1024 * 1024)
+
+if PRODUCTION and not API_KEY:
+    logging.getLogger(__name__).warning(
+        "ENVIRONMENT=production but SLABMEUP_API_KEY is not set: anyone with the URL can use the API"
+    )
+
 app = FastAPI(
     title="SlabMeUp ML Backend",
     description="Card detection, surface analysis and PSA-style grading",
     version="1.1.0",
+    # The interactive docs are handy locally; a public server needn't advertise its API
+    docs_url=None if PRODUCTION else "/docs",
+    redoc_url=None if PRODUCTION else "/redoc",
+    openapi_url=None if PRODUCTION else "/openapi.json",
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # In production, specify exact origins
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,  # the app sends no cookies
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def guard_api(request: Request, call_next):
+    """Require the API key and cap the upload size on /api/ routes; /health stays open."""
+    if request.url.path.startswith("/api/") and request.method != "OPTIONS":
+        if API_KEY and not secrets.compare_digest(request.headers.get("x-api-key", ""), API_KEY):
+            return JSONResponse(status_code=401, content={"detail": "Missing or wrong API key"})
+        length = request.headers.get("content-length")
+        if length and length.isdigit() and int(length) > MAX_UPLOAD_BYTES:
+            return JSONResponse(
+                status_code=413,
+                content={"detail": f"Upload is larger than {MAX_UPLOAD_BYTES // (1024 * 1024)} MB"},
+            )
+    return await call_next(request)
 
 card_detection_service = CardDetectionService()
 scratch_detection_service = ScratchDetectionService()
@@ -306,4 +344,4 @@ async def debug_detect_card(file: UploadFile = File(...)):
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("BACKEND_PORT", 8000)), reload=False)
+    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT") or os.getenv("BACKEND_PORT", 8000)), reload=False)

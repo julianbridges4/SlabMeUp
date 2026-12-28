@@ -22,6 +22,17 @@ const isRetryable = (error: unknown): boolean => {
   return true;
 };
 
+// Sent as X-API-Key when the backend requires one (SLABMEUP_API_KEY on the server).
+// It ships inside the app, so it keeps out casual traffic, not a determined attacker.
+const API_KEY = process.env.EXPO_PUBLIC_API_KEY || "";
+
+const createClient = (baseURL: string, timeout: number): AxiosInstance =>
+  axios.create({
+    baseURL,
+    timeout,
+    headers: API_KEY ? { "X-API-Key": API_KEY } : undefined,
+  });
+
 export class MLBackendService {
   private apiClient: AxiosInstance;
   private healthCheckClient: AxiosInstance;
@@ -40,14 +51,8 @@ export class MLBackendService {
       `[MLBackendService] Backend URL: ${this.backendUrl} (${Platform.OS})`,
     );
 
-    this.apiClient = axios.create({
-      baseURL: this.backendUrl,
-      timeout: ANALYZE_TIMEOUT_MS,
-    });
-    this.healthCheckClient = axios.create({
-      baseURL: this.backendUrl,
-      timeout: 5000,
-    });
+    this.apiClient = createClient(this.backendUrl, ANALYZE_TIMEOUT_MS);
+    this.healthCheckClient = createClient(this.backendUrl, 5000);
   }
 
   async healthCheck(): Promise<boolean> {
@@ -121,8 +126,8 @@ export class MLBackendService {
 
   setBackendUrl(url: string): void {
     this.backendUrl = url;
-    this.apiClient = axios.create({ baseURL: url, timeout: ANALYZE_TIMEOUT_MS });
-    this.healthCheckClient = axios.create({ baseURL: url, timeout: 5000 });
+    this.apiClient = createClient(url, ANALYZE_TIMEOUT_MS);
+    this.healthCheckClient = createClient(url, 5000);
   }
 }
 

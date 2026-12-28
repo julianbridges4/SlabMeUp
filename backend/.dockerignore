@@ -1,0 +1,10 @@
+# Only main.py, schemas.py, services/ and requirements.txt go into the image (see Dockerfile).
+# This keeps secrets and bulky folders out of the build context too.
+.env
+venv/
+__pycache__/
+*.pyc
+eval/
+tests/
+models/
+*.log
