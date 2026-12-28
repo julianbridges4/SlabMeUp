@@ -1,166 +1,73 @@
-# SlabMeUp - Trading Card Grading App 🃏📊
+# SlabMeUp
 
-A mobile application for scanning trading and sports cards and assigning PSA-style grades from 1-10.
+A mobile app for photographing trading and sports cards and estimating a PSA-style grade (1–10).
 
-## Features
+You take a photo, a Python backend analyzes it, and the app suggests a grade. You confirm or change the grade and save the card to a collection on your device.
 
-### 📸 Card Scanning
+## Current status
 
-- **Camera Integration**: Capture card photos using your device's camera
-- **Card Frame Guide**: Visual framing guide to properly position cards in the camera view
-- **High-Quality Images**: Store photos with each card for reference
+- **The app** (Expo / React Native) works: Scan, Collection and Statistics tabs, with cards stored on the device.
+- **Grading uses rules, not machine learning.** The backend runs hand-tuned OpenCV checks (card detection, surface lines and creases, centering, edges and corners). Their accuracy hasn't been measured against real graded cards yet.
+- **[ml/](ml/) is placeholder code.** It contains sketches of TFLite and Core ML integration that are not used, and [backend/models/](backend/models/) is empty.
+- **The backend runs on your PC.** To reach it from a phone, you use your local network or an ngrok tunnel. Nothing is deployed.
 
-### ⭐ PSA Grading System
-
-Rate cards on a 1-10 scale with professional grading labels:
-
-- **1**: Poor | **2**: Fair | **3**: Good | **4**: VG | **5**: EX-MT
-- **6**: EX | **7**: NM | **8**: NM-MT | **9**: MT | **10**: Gem MT
-
-### 📚 Collection Management
-
-- **View All Cards**: Browse your entire card collection
-- **Card Details**: See card name, year, grade, and scan date
-- **Color-Coded Grades**: Visual indicators for each grade
-- **Delete Cards**: Remove cards from your collection
-
-### 📊 Collection Statistics
-
-- **Total Cards Count**: Keep track of collection size
-- **Average Grade**: Calculate average grade across collection
-- **Grade Distribution**: Visual breakdown with histogram
-
-## Quick Start
-
-1. Install dependencies
-
-   ```bash
-   npm install
-   ```
-
-2. Start the development server
-
-   ```bash
-   npm run web          # Web
-   npm run android      # Android
-   npm run ios          # iOS
-   npm start            # Expo Go
-   ```
-
-3. Open the app
-   - **Web**: http://localhost:8081
-   - **Mobile**: Scan QR code with Expo Go app
-
-## Project Structure
+## How it fits together
 
 ```
-SlabMeUp/
-├── app/                          # Main app screens (Expo Router)
-│   ├── _layout.tsx              # Navigation & layout with tabs
-│   ├── scan.tsx                 # Card scanning screen
-│   ├── collection.tsx           # Card collection view
-│   └── stats.tsx                # Statistics dashboard
-├── src/
-│   ├── components/
-│   │   └── GradeSelector.tsx    # Grade selection UI
-│   ├── context/
-│   │   └── CardContext.tsx      # Global card state
-│   └── utils/
-│       └── storage.ts           # Local storage utilities
-├── package.json                  # Dependencies & scripts
-└── README.md                      # This file
+app/ (Expo Router screens)          backend/ (FastAPI + OpenCV)
+  scan.tsx ── photo ──────────────▶ POST /api/batch-analyze
+                                       card_detection     → is there a card, where, tilt
+                                       image_processing   → quality, centering, edges/corners
+                                       scratch_detection  → scratches, creases, surface score
+                                       psa_grading        → grade = weakest of the scores above
+  collection.tsx ◀── result ─────── JSON report
+  stats.tsx
+src/
+  context/CardContext.tsx   app-wide card state
+  utils/storage.ts          AsyncStorage persistence
+  utils/mlBackendService.ts backend client (compression, upload, retries)
 ```
 
-## Key Technologies
+## Running it
 
-- **React Native** with Expo
-- **TypeScript** for type safety
-- **Expo Router** for file-based navigation
-- **AsyncStorage** for persistent data
-- **Expo Camera** for photo capture
-
-## How to Use
-
-### Scan a Card
-
-1. Go to **Scan** tab
-2. Grant camera permission
-3. Position card in frame
-4. Tap **Capture Card**
-5. Select grade (1-10)
-6. Tap **Submit Grade**
-
-### View Collection
-
-1. Go to **Collection** tab
-2. See all scanned cards
-3. Tap × to delete a card
-
-### Check Statistics
-
-1. Go to **Statistics** tab
-2. View collection metrics
-3. See grade distribution
-
-## PSA Grading Scale
-
-| Grade | Label          | Grade | Label          |
-| ----- | -------------- | ----- | -------------- |
-| 1     | Poor           | 6     | Excellent      |
-| 2     | Fair           | 7     | Near Mint      |
-| 3     | Good           | 8     | Near Mint-Mint |
-| 4     | Very Good      | 9     | Mint           |
-| 5     | Excellent-Mint | 10    | Gem Mint       |
-
-## Color Coding
-
-- 🔴 Red (1-2): Poor condition
-- 🟠 Orange (3-4): Good condition
-- 🟡 Yellow (5-6): Excellent condition
-- 🟢 Light Green (7-8): Near Mint condition
-- 🟢 Dark Green (9-10): Mint condition
-
-## Development
+### App
 
 ```bash
-# Clear cache and rebuild
-npm run reset-project
-
-# Install dependencies
 npm install
+npm start          # Expo Go: scan the QR code
+npm run web        # browser at http://localhost:8081
+```
 
-# Run linter
+The app finds the backend through `EXPO_PUBLIC_BACKEND_URL` in `.env` (copy `.env.example`). If that isn't set, it uses `http://localhost:8000`. A phone can't reach `localhost` on your PC, so for a phone use your PC's LAN IP (for example `http://192.168.1.20:8000`) or an ngrok URL.
+
+### Backend (Windows)
+
+```bash
+cd backend
+python -m venv venv
+venv\Scripts\pip install -r requirements.txt
+run_server.bat                 # serves on 0.0.0.0:8000; API docs at /docs
+```
+
+To reach the backend from a phone outside your network, install `pyngrok` (`venv\Scripts\pip install pyngrok`), run `venv\Scripts\python run_with_tunnel.py`, and put the printed URL into `EXPO_PUBLIC_BACKEND_URL`.
+
+### Checks
+
+```bash
+npx tsc --noEmit   # typecheck
 npm run lint
 ```
 
-## Features Roadmap
+There is no automated test suite yet. `backend/test_card_detection.py` is a manual script that sends a synthetic image to a running server.
 
-- ✅ Camera scanning
-- ✅ PSA grading (1-10)
-- ✅ Card collection storage
-- ✅ Statistics dashboard
-- 🔄 Planned: Auto card detection (ML)
-- 🔄 Planned: Cloud backup
-- 🔄 Planned: Price tracking
+## PSA grading scale
 
-## License
+| Grade | Label  | Grade | Label  |
+| ----- | ------ | ----- | ------ |
+| 1     | PR     | 6     | EX-MT  |
+| 2     | GOOD   | 7     | NM     |
+| 3     | VG     | 8     | NM-MT  |
+| 4     | VG-EX  | 9     | MINT   |
+| 5     | EX     | 10    | GEM-MT |
 
-Open source - available for personal use
-
----
-
-**Grade your cards with confidence!** 📊✨
-
-## Learn more
-
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+The app and backend currently show some of these labels wrong. That's a known bug, scheduled to be fixed.
