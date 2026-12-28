@@ -7,7 +7,11 @@ You take a photo, a Python backend analyzes it, and the app suggests a grade. Yo
 ## Current status
 
 - **The app** (Expo / React Native) works: Scan, Collection and Statistics tabs, with cards stored on the device.
-- **Grading uses rules, not machine learning.** The backend runs hand-tuned OpenCV checks (card detection, surface lines and creases, centering, edges and corners). Their accuracy hasn't been measured against real graded cards yet.
+- **Grading uses rules, not machine learning.** The backend finds the card, straightens it, then runs hand-tuned OpenCV checks on it. Their accuracy hasn't been measured against real graded cards yet. On synthetic test photos:
+  - **Detection and centering work.** Centering is scored against PSA's front-centering limits (55/45 or better for a 10, 60/40 for a 9, and so on).
+  - **Surface is unreliable.** Straight lines in the artwork can count as scratches.
+  - **Edges and corners don't discriminate yet.** They score near-perfect on every card.
+- **Checks that can't run are left out.** For example, centering can't be measured on a card with no border. The grade is based on the remaining checks, those left out are listed, and confidence is lowered.
 - **[ml/](ml/) is placeholder code.** It contains sketches of TFLite and Core ML integration that are not used, and [backend/models/](backend/models/) is empty.
 - **The backend runs on your PC.** To reach it from a phone, you use your local network or an ngrok tunnel. Nothing is deployed.
 
@@ -56,9 +60,13 @@ To reach the backend from a phone outside your network, install `pyngrok` (`venv
 ```bash
 npx tsc --noEmit   # typecheck
 npm run lint
+
+cd backend
+venv\Scripts\pip install -r requirements-dev.txt   # once
+venv\Scripts\python -m pytest tests -q
 ```
 
-There is no automated test suite yet. `backend/test_card_detection.py` is a manual script that sends a synthetic image to a running server.
+The backend tests use synthetic card photos with known geometry (`backend/tests/synthetic.py`). They check detection, centering, rotation handling and the response format. They don't show whether grades match real PSA grades.
 
 ## PSA grading scale
 
@@ -69,5 +77,3 @@ There is no automated test suite yet. `backend/test_card_detection.py` is a manu
 | 3     | VG     | 8     | NM-MT  |
 | 4     | VG-EX  | 9     | MINT   |
 | 5     | EX     | 10    | GEM-MT |
-
-The app and backend currently show some of these labels wrong. That's a known bug, scheduled to be fixed.

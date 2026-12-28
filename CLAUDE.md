@@ -6,11 +6,12 @@ Expo / React Native app (TypeScript, Expo Router) with a FastAPI + OpenCV backen
 
 - Typecheck: `npx tsc --noEmit`
 - Lint: `npm run lint`
+- Backend tests: `backend\venv\Scripts\python -m pytest backend/tests -q` (install `backend/requirements-dev.txt` first)
 - Run the app: `npm start` (Expo Go) or `npm run web`
 - Run the backend: `backend\run_server.bat`, or `backend\venv\Scripts\python backend\run_server.py`
 - Python for the backend is `backend/venv` (Python 3.13). The root `.venv` is a stray copy; don't use it.
 
-Run the typecheck and lint after any frontend change.
+Run the typecheck and lint after any frontend change, and the backend tests after any backend change.
 
 ## Layout
 
@@ -19,13 +20,17 @@ Run the typecheck and lint after any frontend change.
 - `src/types/analysis.ts`: the backend response as the scan screen reads it. `src/utils/analysisMapping.ts` turns it into the `aiAnalysis` saved on a card.
 - `src/components/scan/`: pieces of the scan screen.
 - `src/utils/mlBackendService.ts`: backend client. Web and native upload through different code paths, and both must keep working.
-- `backend/main.py`: routes. `/api/batch-analyze` is the one the app uses.
-- `backend/services/`: one class per analysis step. `psa_grading.py` sets the grade to the weakest sub-score (grade-down).
+- `backend/main.py`: routes and the pipeline (`run_analysis`): detect the card, deskew it into a portrait crop, run every check on the crop, then grade. `/api/batch-analyze` is the one the app uses.
+- `backend/schemas.py`: the response contract. `src/types/analysis.ts` mirrors it field for field.
+- `backend/services/`: one class per analysis step. `psa_grading.py` sets the grade to the weakest measured sub-score (grade-down).
+- `src/utils/cardImages.ts`: copies photos and crops into the document directory. Never save camera cache URIs on a card.
 - `ml/`: placeholder code, not wired in. Don't treat it as working.
 
 ## Conventions and gotchas
 
-- The backend response shape and the app's parsing (`extractAIAnalysisData` in `src/utils/analysisMapping.ts`) must stay in sync. A field the app reads that the backend doesn't return is silently treated as empty.
-- Sub-scores are 0–1. When a check fails, it falls back to 0.5, which caps the grade at about 5 without telling anyone.
+- Change `backend/schemas.py` and `src/types/analysis.ts` together. `extractAIAnalysisData` in `src/utils/analysisMapping.ts` converts the response into what's saved on a card.
+- Sub-scores are 0–1. A check that can't run returns `None`/`null`, never a placeholder like 0.5: grading leaves it out and lists it in `psa_grade.unassessed`.
+- Saved positions (defects, centering borders) are fractions of the card crop, not pixels.
+- Grade labels live in `src/utils/grades.ts` and `psa_grading.py`. Keep them identical.
 - Don't commit `.env`, `ngrok.exe`, `venv/` or `__pycache__/`. They're in `.gitignore`.
 - UI uses a dark theme: background `#0a0a0a`, surfaces `#1a1a1a`, borders `#333`, accent `#51cf66`.
