@@ -68,6 +68,28 @@ venv\Scripts\python -m pytest tests -q
 
 The backend tests use synthetic card photos with known geometry (`backend/tests/synthetic.py`). They check detection, centering, rotation handling and the response format. They don't show whether grades match real PSA grades.
 
+## Measuring accuracy
+
+`backend/eval/run_eval.py` grades photos of cards whose PSA grade you already know, then reports how close the backend gets.
+
+1. **Collect photos** into `backend/eval/data/`. Git ignores this folder, so your photos stay on your machine. JPEG, PNG and iPhone HEIC all work.
+   - Use **one card per photo**, filling a good part of the frame, with the whole card (or slab) visible.
+   - Use a **plain, dark background**, even light and no glare across the card. Slabs reflect a lot, so tilt the slab or the light until the glare is off the card.
+   - Slabbed cards are fine; the card is found inside the holder.
+   - **Spread the grades:** a mix of 6s through 10s teaches far more than twenty 10s.
+2. **Label them** in `backend/eval/data/labels.csv`, using the format in `backend/eval/labels.example.csv`: the file name, the PSA grade (half grades like 8.5 are fine) and optional notes.
+3. **Run it** (install `backend/requirements-dev.txt` first):
+
+   ```bash
+   cd backend
+   venv\Scripts\python eval\run_eval.py
+   ```
+
+The report goes to `backend/eval/results/<date-time>/`:
+- `summary.md` gives the average error, the share within 1 grade, whether grades run high or low, a true-vs-AI grade table, how well each check tracks the real grade, and the biggest misses.
+- `results.csv` has one row per card.
+- `review/` has an image per card showing the detected card, the centering borders and the defects found. When a grade is far off, look here first.
+
 ## PSA grading scale
 
 | Grade | Label  | Grade | Label  |

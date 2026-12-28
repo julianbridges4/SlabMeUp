@@ -53,3 +53,7 @@ venv/
 # Local tools and logs
 ngrok.exe
 *.log
+
+# Accuracy evaluation: your card photos and generated reports stay local
+backend/eval/data/
+backend/eval/results/
