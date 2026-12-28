@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import main  # noqa: E402
 from schemas import BatchAnalyzeResponse  # noqa: E402
-from synthetic import CARD_H, CARD_W, make_card, make_photo, to_jpeg  # noqa: E402
+from synthetic import CARD_H, CARD_W, make_card, make_photo, make_slab, to_jpeg  # noqa: E402
 
 client = TestClient(main.app)
 
@@ -76,6 +76,17 @@ def test_exif_rotation_is_applied():
     photo = np.rot90(make_photo(make_card(left=30, right=50))).copy()
     c = analyze(to_jpeg(photo, exif_orientation=6))["centering"]
     assert c["left"] < c["right"]
+
+
+@pytest.mark.parametrize("angle", [0.0, 4.0, -10.0])
+def test_finds_card_inside_psa_slab(angle):
+    # The slab (0.605) and the plastic below its label (~0.72) must not be taken for the card
+    photo = make_photo(make_slab(make_card(left=30, right=50)), size=(1100, 1500), angle=angle)
+    data = analyze(to_jpeg(photo))
+    size = data["analysis_size"]
+    assert abs(size["width"] - CARD_W) <= 8 and abs(size["height"] - CARD_H) <= 8
+    c = data["centering"]
+    assert abs(c["left"] - 30) <= 5 and abs(c["right"] - 50) <= 5
 
 
 def test_no_card_is_reported_not_guessed():

@@ -29,7 +29,12 @@ class CardDetectionService:
     def __init__(self):
         self.min_area_ratio = 0.08  # card must cover at least 8% of the photo
         self.max_area_ratio = 0.92  # anything bigger is the photo frame
-        self.aspect_ratio_range = (0.55, 0.85)  # short side / long side
+        # short side / long side. Cards are 0.714; the margin allows for perspective.
+        # Kept clear of PSA slabs (0.605) so a slab is never taken for the card.
+        self.aspect_ratio_range = (0.64, 0.80)
+        # PSA slab: 3.25 x 5.375 in holder; the 2.5 x 3.5 in card covers about half of it
+        self.slab_aspect_range = (0.56, 0.635)
+        self.card_in_slab_area = (0.35, 0.65)
         self.expected_aspect_ratio = 0.714  # 2.5 x 3.5 in standard card
         self.border_margin = 0.005  # corners this close to the photo edge mean "cut off"
 
@@ -42,12 +47,19 @@ class CardDetectionService:
         scale = min(1.0, self.WORK_SIZE / max(h, w))
         small = cv2.resize(gray, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA) if scale < 1 else gray
 
-        found = self._find_card_quad(small)
-        if found is None:
+        found = self._find_quad(small, self.aspect_ratio_range, (self.min_area_ratio, self.max_area_ratio))
+        slab = self._find_quad(small, self.slab_aspect_range, (self.min_area_ratio, self.max_area_ratio))
+
+        quad, method = None, ""
+        if slab is not None and (found is None or self._area(slab[0]) > self._area(found[0])):
+            # The biggest card-like thing is a slab: look for the card inside it
+            quad = self._card_in_slab(gray, self._order_corners(slab[0] / scale))
+            method = "slab"
+        if quad is None and found is not None:
+            quad, method = self._order_corners(found[0] / scale), found[1]
+        if quad is None:
             logger.info("[CardDetection] No card-shaped region found")
             return self._failed_detection()
-        quad, method = found
-        quad = self._order_corners(quad / scale)
 
         crop = self._warp(img_array, quad)
         x, y, bw, bh = cv2.boundingRect(quad.astype(np.int32))
@@ -89,29 +101,64 @@ class CardDetectionService:
         canny = cv2.morphologyEx(canny, cv2.MORPH_CLOSE, kernel, iterations=2)
         yield "canny", canny
 
+        # Fixed low thresholds catch faint edges the median-based ones miss in bright
+        # scenes (a white card on a light table, or inside a slab's frosted plastic)
+        faint = cv2.morphologyEx(cv2.Canny(blurred, 20, 60), cv2.MORPH_CLOSE, kernel, iterations=2)
+        yield "canny_faint", faint
+
         _, otsu = cv2.threshold(blurred, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
         otsu = cv2.morphologyEx(otsu, cv2.MORPH_OPEN, kernel, iterations=1)
         yield "otsu", otsu  # light card on dark background
         yield "otsu_inv", cv2.bitwise_not(otsu)  # dark card on light background
 
-    def _find_card_quad(self, gray: np.ndarray) -> Optional[Tuple[np.ndarray, str]]:
-        best, best_area, best_method = None, 0.0, ""
+    @staticmethod
+    def _area(quad: np.ndarray) -> float:
+        return float(cv2.contourArea(np.asarray(quad, dtype=np.float32)))
+
+    def _all_quads(self, gray: np.ndarray, aspect_range, area_range):
+        """Every quad in any binary view with the given aspect and area (fraction of image) ranges."""
         for method, binary in self._binary_views(gray):
             contours, _ = cv2.findContours(binary, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
             for contour in contours:
-                quad = self._as_card_quad(contour, gray.shape)
-                if quad is None:
-                    continue
-                area = cv2.contourArea(quad.astype(np.float32))
-                if area > best_area:
-                    best, best_area, best_method = quad, area, method
-        return (best, best_method) if best is not None else None
+                quad = self._as_quad(contour, gray.shape, aspect_range, area_range)
+                if quad is not None:
+                    yield quad, method
 
-    def _as_card_quad(self, contour, shape) -> Optional[np.ndarray]:
-        """Return the contour as 4 corner points if it plausibly is a whole card, else None."""
+    def _find_quad(self, gray: np.ndarray, aspect_range, area_range) -> Optional[Tuple[np.ndarray, str]]:
+        """The largest matching quad, or None."""
+        return max(self._all_quads(gray, aspect_range, area_range), key=lambda q: self._area(q[0]), default=None)
+
+    def _card_in_slab(self, gray: np.ndarray, slab_quad: np.ndarray) -> Optional[np.ndarray]:
+        """Find the card inside a slab; return its corners in photo coordinates, or None."""
+        slab_view, matrix = self._warp_with_matrix(gray, slab_quad)
+        candidates = sorted(
+            (q for q, _ in self._all_quads(slab_view, self.aspect_ratio_range, self.card_in_slab_area)),
+            key=self._area, reverse=True,
+        )
+        if not candidates:
+            logger.info("[CardDetection] Slab found but no card inside it")
+            return None
+        card = candidates[0]
+        # The holder's recess around the card is card-shaped and slightly larger. Step inward
+        # to a nested quad of nearly the same size (the printed art box is far smaller, ~75%).
+        for quad in candidates[1:]:
+            ratio = self._area(quad) / self._area(card)
+            if 0.88 <= ratio <= 0.995 and self._contains(card, quad):
+                card = quad
+        inverse = np.linalg.inv(matrix)
+        corners = cv2.perspectiveTransform(card.reshape(-1, 1, 2).astype(np.float32), inverse)
+        return self._order_corners(corners.reshape(4, 2))
+
+    @staticmethod
+    def _contains(outer: np.ndarray, inner: np.ndarray) -> bool:
+        contour = np.asarray(outer, dtype=np.float32).reshape(-1, 1, 2)
+        return all(cv2.pointPolygonTest(contour, (float(x), float(y)), False) >= 0 for x, y in inner)
+
+    def _as_quad(self, contour, shape, aspect_range, area_range) -> Optional[np.ndarray]:
+        """Return the contour as 4 corner points if it fits the shape constraints, else None."""
         h, w = shape[:2]
         area = cv2.contourArea(contour)
-        if not (self.min_area_ratio * h * w <= area <= self.max_area_ratio * h * w):
+        if not (area_range[0] * h * w <= area <= area_range[1] * h * w):
             return None
 
         approx = cv2.approxPolyDP(contour, 0.02 * cv2.arcLength(contour, True), True)
@@ -127,7 +174,7 @@ class CardDetectionService:
 
         sides = sorted(self._side_lengths(self._order_corners(quad)))
         short, long_ = (sides[0] + sides[1]) / 2, (sides[2] + sides[3]) / 2
-        if long_ <= 0 or not (self.aspect_ratio_range[0] <= short / long_ <= self.aspect_ratio_range[1]):
+        if long_ <= 0 or not (aspect_range[0] <= short / long_ <= aspect_range[1]):
             return None
 
         margin = self.border_margin * max(h, w)
@@ -152,13 +199,19 @@ class CardDetectionService:
 
     def _warp(self, image: np.ndarray, quad: np.ndarray) -> np.ndarray:
         """Perspective-correct the card into an upright (portrait) rectangle."""
+        return self._warp_with_matrix(image, quad)[0]
+
+    def _warp_with_matrix(self, image: np.ndarray, quad: np.ndarray):
+        """Warp `quad` (ordered tl, tr, br, bl) to a portrait rectangle; also return the transform."""
         top, right, bottom, left = self._side_lengths(quad)
+        if max(top, bottom) > max(left, right):
+            # Landscape: start from bottom-left so the result is rotated 90 degrees clockwise
+            quad = np.roll(quad, 1, axis=0)
+            top, right, bottom, left = self._side_lengths(quad)
         width, height = int(round(max(top, bottom))), int(round(max(left, right)))
         dst = np.array([[0, 0], [width - 1, 0], [width - 1, height - 1], [0, height - 1]], dtype=np.float32)
-        warped = cv2.warpPerspective(image, cv2.getPerspectiveTransform(quad, dst), (width, height))
-        if warped.shape[1] > warped.shape[0]:
-            warped = cv2.rotate(warped, cv2.ROTATE_90_CLOCKWISE)
-        return warped
+        matrix = cv2.getPerspectiveTransform(quad.astype(np.float32), dst)
+        return cv2.warpPerspective(image, matrix, (width, height)), matrix
 
     @staticmethod
     def _tilt_angle(quad: np.ndarray) -> float:

@@ -50,3 +50,21 @@ def to_jpeg(image: np.ndarray, exif_orientation: int = None) -> bytes:
     else:
         pil.save(buf, format="JPEG", quality=92)
     return buf.getvalue()
+
+
+def make_slab(card: np.ndarray, seed=0) -> np.ndarray:
+    """A PSA-style slab: clear plastic holder (3.25 x 5.375 in) with a label above the card."""
+    ch, cw = card.shape[:2]
+    sw = int(cw * 3.25 / 2.5)
+    sh = int(sw * 5.375 / 3.25)
+    slab = np.full((sh, sw, 3), 205, np.uint8)  # frosted plastic
+    label_h = int(sh * 0.17)
+    cv2.rectangle(slab, (12, 12), (sw - 13, label_h), (240, 240, 240), -1)  # label
+    cv2.rectangle(slab, (24, 24), (sw - 25, 24 + label_h // 4), (40, 40, 200), -1)  # red band
+    cv2.putText(slab, "2021 TEST CARD  GEM MT 10", (30, label_h - 20), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (20, 20, 20), 2)
+    x0 = (sw - cw) // 2
+    y0 = label_h + (sh - label_h - ch) // 2
+    cv2.rectangle(slab, (x0 - 6, y0 - 6), (x0 + cw + 5, y0 + ch + 5), (170, 170, 170), 2)  # inner well
+    slab[y0:y0 + ch, x0:x0 + cw] = card
+    cv2.rectangle(slab, (0, 0), (sw - 1, sh - 1), (150, 150, 150), 3)  # holder edge
+    return slab
