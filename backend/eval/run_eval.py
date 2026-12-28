@@ -6,14 +6,17 @@ Measure grading accuracy against cards with known PSA grades.
 
 The data folder holds the photos and a labels.csv (see labels.example.csv):
 
-    file,grade,notes
-    jordan-86.jpg,8,
-    griffey-89.heic,9.5,photo taken in slab
+    file,cert,grade,holder,notes
+    jordan-86.jpg,,8,raw,
+    griffey-89.heic,12345678,9.5,slab,
+
+holder says whether the photo shows the card in a PSA slab or raw. It is optional:
+when blank, a row with a cert number counts as a slab and any other row as raw.
 
 Each photo goes through the same pipeline as the app (main.run_analysis). Results
 go to eval/results/<timestamp>/:
 
-    summary.md   accuracy, bias, confusion table, which checks track the real grade
+    summary.md   accuracy, bias, slab vs raw, confusion table, which checks track the real grade
     results.csv  one row per card
     review/      per card: the photo with the detected card outlined, and the crop
                  with centering borders and defects drawn on it
@@ -30,7 +33,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -55,6 +58,8 @@ except ImportError:
 
 SUB_SCORES = ["surface_condition", "centering", "edge", "corner"]
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp"}
+HOLDERS = ("slab", "raw")
+CONFIDENCE_MEASURE = "Confidence vs accuracy (positive = more confident when closer)"
 
 
 @dataclass
@@ -62,6 +67,8 @@ class Row:
     file: str
     true_grade: float
     notes: str = ""
+    holder: str = "raw"  # "slab" or "raw"
+    holder_guessed: bool = False  # True when not given in labels.csv
     detected: bool = False
     ai_grade: Optional[int] = None
     confidence: Optional[float] = None
@@ -108,7 +115,15 @@ def load_labels(data_dir: Path) -> List[Row]:
             if not (data_dir / name).exists():
                 problems.append(f"line {n}: {name} not found")
                 continue
-            rows.append(Row(file=name, true_grade=grade, notes=(rec.get("notes") or "").strip()))
+            holder = (rec.get("holder") or "").strip().lower()
+            if holder and holder not in HOLDERS:
+                problems.append(f"line {n}: holder {holder!r} should be slab, raw or blank")
+                continue
+            guessed = not holder
+            if guessed:
+                holder = "slab" if (rec.get("cert") or "").strip() else "raw"
+            rows.append(Row(file=name, true_grade=grade, notes=(rec.get("notes") or "").strip(),
+                            holder=holder, holder_guessed=guessed))
     labelled = {r.file for r in rows}
     unlabelled = sorted(p.name for p in data_dir.iterdir()
                         if p.suffix.lower() in IMAGE_EXTENSIONS and p.name not in labelled)
@@ -258,23 +273,10 @@ def summarize(rows: List[Row]) -> str:
         lines.append("No card was analyzed, so there is nothing to score. See review/ for what went wrong.")
         return "\n".join(lines + failures_section(rows))
 
-    errors = np.array([r.error for r in done])
-    abs_err = np.abs(errors)
-    lines += [
-        "## Overall",
-        "",
-        "| Measure | Value |",
-        "| --- | --- |",
-        f"| Mean absolute error | {abs_err.mean():.2f} grades |",
-        f"| Exact (within 0.5) | {pct(int((abs_err <= 0.5).sum()), len(done))} |",
-        f"| Within 1 grade | {pct(int((abs_err <= 1).sum()), len(done))} |",
-        f"| Within 2 grades | {pct(int((abs_err <= 2).sum()), len(done))} |",
-        f"| Bias (AI minus true) | {errors.mean():+.2f} grades ({bias_word(errors.mean())}) |",
-        f"| Rank correlation, AI vs true | {fmt_corr(spearman([r.ai_grade for r in done], [r.true_grade for r in done]))} |",
-        f"| Confidence vs accuracy | {fmt_corr(spearman([r.confidence for r in done], list(-abs_err)))} "
-        f"(positive = higher confidence when closer) |",
-        "",
-    ]
+    lines += ["## Overall", "", "| Measure | Value |", "| --- | --- |"]
+    lines += [f"| {name} | {value} |" for name, value in accuracy_measures(rows)]
+    lines.append("")
+    lines += holder_section(rows)
 
     lines += ["## True grade (rows) vs AI grade (columns)", ""]
     true_bins = sorted({math.floor(r.true_grade) for r in done})
@@ -304,10 +306,10 @@ def summarize(rows: List[Row]) -> str:
     lines.append("")
 
     worst = sorted(done, key=lambda r: abs(r.error), reverse=True)[:10]
-    lines += ["## Biggest misses", "", "| Card | True | AI | Set by | Centering | Notes |",
-              "| --- | --- | --- | --- | --- | --- |"]
+    lines += ["## Biggest misses", "", "| Card | Holder | True | AI | Set by | Centering | Notes |",
+              "| --- | --- | --- | --- | --- | --- | --- |"]
     for r in worst:
-        lines.append(f"| {r.file} | {fmt_grade(r.true_grade)} | {r.ai_grade} | {', '.join(r.limiting)} | "
+        lines.append(f"| {r.file} | {r.holder} | {fmt_grade(r.true_grade)} | {r.ai_grade} | {', '.join(r.limiting)} | "
                      f"{r.centering_split or 'not assessed'} | {r.notes} |")
     lines.append("")
     seconds = [r.seconds for r in rows]
@@ -315,12 +317,61 @@ def summarize(rows: List[Row]) -> str:
     return "\n".join(lines + failures_section(rows))
 
 
+def accuracy_measures(rows: List[Row]) -> List[Tuple[str, str]]:
+    """(measure, value) pairs for a group of cards; values are "-" when none was analyzed."""
+    done = [r for r in rows if r.detected]
+    if not done:
+        names = ["Mean absolute error", "Exact (within 0.5)", "Within 1 grade", "Within 2 grades",
+                 "Bias (AI minus true)", "Rank correlation, AI vs true", CONFIDENCE_MEASURE]
+        return [(n, "-") for n in names]
+    errors = np.array([r.error for r in done])
+    abs_err = np.abs(errors)
+    return [
+        ("Mean absolute error", f"{abs_err.mean():.2f} grades"),
+        ("Exact (within 0.5)", pct(int((abs_err <= 0.5).sum()), len(done))),
+        ("Within 1 grade", pct(int((abs_err <= 1).sum()), len(done))),
+        ("Within 2 grades", pct(int((abs_err <= 2).sum()), len(done))),
+        ("Bias (AI minus true)", f"{errors.mean():+.2f} grades ({bias_word(errors.mean())})"),
+        ("Rank correlation, AI vs true",
+         fmt_corr(spearman([r.ai_grade for r in done], [r.true_grade for r in done]))),
+        (CONFIDENCE_MEASURE, fmt_corr(spearman([r.confidence for r in done], list(-abs_err)))),
+    ]
+
+
+def holder_section(rows: List[Row]) -> List[str]:
+    """Accuracy for cards photographed in the slab next to raw cards."""
+    groups = {h: [r for r in rows if r.holder == h] for h in HOLDERS}
+    out = ["## Slab vs raw", ""]
+    guessed = sum(1 for r in rows if r.holder_guessed)
+    if guessed:
+        out += [f"{guessed} of {len(rows)} rows have no holder in labels.csv; those with a cert number "
+                "are counted as slabs and the rest as raw.", ""]
+    missing = [h for h in HOLDERS if not groups[h]]
+    if missing:
+        only = HOLDERS[0] if missing == ["raw"] else HOLDERS[1]
+        out += [f"All {len(rows)} cards are {only}, so there is nothing to compare.", ""]
+        return out
+
+    measures = {h: accuracy_measures(groups[h]) for h in HOLDERS}
+    out += ["| Measure | Slab | Raw |", "| --- | --- | --- |"]
+    out.append("| Analyzed | " + " | ".join(
+        pct(sum(1 for r in groups[h] if r.detected), len(groups[h])) for h in HOLDERS) + " |")
+    for i, (name, _) in enumerate(measures["slab"]):
+        out.append(f"| {name} | " + " | ".join(measures[h][i][1] for h in HOLDERS) + " |")
+    for k in SUB_SCORES:
+        out.append(f"| {k.replace('_condition', '')} not assessed | " + " | ".join(
+            pct(sum(1 for r in groups[h] if r.detected and k in r.unassessed),
+                sum(1 for r in groups[h] if r.detected)) for h in HOLDERS) + " |")
+    out.append("")
+    return out
+
+
 def failures_section(rows: List[Row]) -> List[str]:
     failed = [r for r in rows if not r.detected]
     if not failed:
         return []
-    out = ["", "## Not analyzed", "", "| Card | True | Reason |", "| --- | --- | --- |"]
-    out += [f"| {r.file} | {fmt_grade(r.true_grade)} | {r.error_message} |" for r in failed]
+    out = ["", "## Not analyzed", "", "| Card | Holder | True | Reason |", "| --- | --- | --- | --- |"]
+    out += [f"| {r.file} | {r.holder} | {fmt_grade(r.true_grade)} | {r.error_message} |" for r in failed]
     return out
 
 
@@ -341,11 +392,11 @@ def bias_word(b: float) -> str:
 def write_results_csv(rows: List[Row], path: Path) -> None:
     with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["file", "true_grade", "ai_grade", "error", "confidence", *SUB_SCORES,
+        w.writerow(["file", "holder", "true_grade", "ai_grade", "error", "confidence", *SUB_SCORES,
                     "set_by", "unassessed", "centering_split", "scratches", "creases", "seconds",
                     "not_analyzed_reason", "notes"])
         for r in rows:
-            w.writerow([r.file, fmt_grade(r.true_grade), r.ai_grade or "",
+            w.writerow([r.file, r.holder, fmt_grade(r.true_grade), r.ai_grade or "",
                         "" if r.error is None else f"{r.error:+g}",
                         "" if r.confidence is None else f"{r.confidence:.2f}",
                         *["" if r.sub_scores.get(k) is None else f"{r.sub_scores[k]:.3f}" for k in SUB_SCORES],

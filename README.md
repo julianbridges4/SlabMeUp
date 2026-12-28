@@ -83,6 +83,7 @@ The backend tests use synthetic card photos with known geometry (`backend/tests/
      2. Run `venv\Scripts\python eval\psa_lookup.py` from `backend`. Add `--dry-run` to preview.
 
      It fills in the grade and card name, notes qualifiers such as OC (off-center), keeps a backup as `labels.csv.bak`, and caches each answer so no cert is looked up twice.
+   - **Slab or raw:** an optional `holder` column (`slab` or `raw`) says how each card was photographed, and the report compares accuracy for the two. When it's blank, a row with a cert number counts as a slab and anything else as raw.
 3. **Run it** (install `backend/requirements-dev.txt` first):
 
    ```bash

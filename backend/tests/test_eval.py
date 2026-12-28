@@ -20,9 +20,11 @@ def write_dataset(folder: Path):
     (folder / "empty.jpg").write_bytes(to_jpeg(np.full((1200, 900, 3), 55, np.uint8)))
     with open(folder / "labels.csv", "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["file", "grade", "notes"])
-        w.writerows([["raw.jpg", 8, ""], ["slab.jpg", 8.5, "half grade"], ["empty.jpg", 7, ""],
-                     ["missing.jpg", 9, ""], ["raw.jpg", "ten", ""]])
+        w.writerow(["file", "cert", "grade", "holder", "notes"])
+        # slab.jpg is a slab from its cert number; empty.jpg says so outright
+        w.writerows([["raw.jpg", "", 8, "", ""], ["slab.jpg", "123", 8.5, "", "half grade"],
+                     ["empty.jpg", "", 7, "slab", ""], ["missing.jpg", "", 9, "", ""], ["raw.jpg", "", "ten", "", ""],
+                     ["raw.jpg", "", 8, "plastic", ""]])
 
 
 def test_eval_end_to_end(tmp_path):
@@ -35,9 +37,14 @@ def test_eval_end_to_end(tmp_path):
     summary = (out / "summary.md").read_text(encoding="utf-8")
     assert "3 cards, 2 analyzed" in summary  # bad rows skipped, empty photo not analyzed
     assert "## Not analyzed" in summary and "empty.jpg" in summary
+    section = summary.split("## Slab vs raw")[1].split("\n## ")[0]
+    assert "2 of 3 rows have no holder" in section
+    assert "| Analyzed | 1/2 (50%) | 1/1 (100%) |" in section  # empty.jpg is the slab that failed
+    assert "| Mean absolute error |" in section
     with open(out / "results.csv", newline="", encoding="utf-8") as f:
         rows = {r["file"]: r for r in csv.DictReader(f)}
     assert rows["raw.jpg"]["ai_grade"] == "8"
+    assert [rows[f]["holder"] for f in ("raw.jpg", "slab.jpg", "empty.jpg")] == ["raw", "slab", "slab"]
     assert rows["slab.jpg"]["true_grade"] == "8.5"
     assert rows["empty.jpg"]["not_analyzed_reason"]
     assert {p.name for p in (out / "review").iterdir()} == {"raw.jpg", "slab.jpg", "empty.jpg"}
@@ -53,3 +60,8 @@ def test_card_edge_is_not_a_surface_defect():
     w, h = result.analysis_size.width, result.analysis_size.height
     for d in result.surface_condition.scratch_coords + result.surface_condition.crease_coords:
         assert 0.04 * w <= d.x <= 0.96 * w and 0.04 * h <= d.y <= 0.96 * h
+
+
+def test_one_holder_only_says_nothing_to_compare():
+    rows = [run_eval.Row(file="a.jpg", true_grade=8, holder="raw"), run_eval.Row(file="b.jpg", true_grade=9, holder="raw")]
+    assert "All 2 cards are raw" in "\n".join(run_eval.holder_section(rows))

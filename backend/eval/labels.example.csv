@@ -1,3 +1,3 @@
-file,cert,grade,card,notes
-example-slabbed-card.heic,12345678,,,photographed in the slab; grade filled in by psa_lookup.py
-example-raw-card.jpg,,8,,raw card photographed before submitting; grade typed in when it came back
+file,cert,grade,holder,card,notes
+example-slabbed-card.heic,12345678,,slab,,photographed in the slab; grade filled in by psa_lookup.py
+example-raw-card.jpg,,8,raw,,raw card photographed before submitting; grade typed in when it came back
