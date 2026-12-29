@@ -40,6 +40,30 @@ export async function persistCardImages(
   return saved;
 }
 
+// Names persistCardImages gives its files: <timestamp>-photo.jpg, <timestamp>-crop.jpg
+const SAVED_IMAGE = /\/cards\/(\d+-(?:photo|crop)\.jpg)$/;
+
+/**
+ * Where a saved card image is now. iOS moves the app's data folder when the app
+ * (or Expo Go) is updated, so a full path saved earlier goes stale; files this
+ * module wrote are found again by name in the current folder. Other URIs pass
+ * through unchanged.
+ */
+export function resolveCardImageUri(uri: string | undefined): string | undefined {
+  if (!uri || Platform.OS === "web") return uri;
+  const match = SAVED_IMAGE.exec(uri);
+  return match ? `${CARD_DIR}${match[1]}` : uri;
+}
+
+/** The card with its image paths pointing at the current data folder. */
+export function withCurrentImagePaths(card: Card): Card {
+  return {
+    ...card,
+    photoUri: resolveCardImageUri(card.photoUri),
+    cropUri: resolveCardImageUri(card.cropUri),
+  };
+}
+
 /** Delete a card's image files. Only touches files this module created. */
 export async function deleteCardImages(card: Card): Promise<void> {
   if (Platform.OS === "web") return;
