@@ -67,8 +67,9 @@ export class MLBackendService {
   /** Upload a photo for full analysis. Never throws. */
   async analyzeCard(imageUri: string): Promise<AnalyzeOutcome> {
     try {
-      // Smaller uploads avoid timeouts over tunnels and mobile networks
-      const compressedUri = await compressImage(imageUri, 640, 960, 0.6);
+      // Big enough that a thin card border spans enough pixels to measure centering,
+      // small enough (a few hundred KB) to upload quickly on a mobile network
+      const compressedUri = await compressImage(imageUri, 1200, 1800, 0.7);
       const formData = await this.buildFormData(compressedUri);
 
       const data = await retryWithBackoff(

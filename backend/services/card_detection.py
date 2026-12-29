@@ -61,6 +61,7 @@ class CardDetectionService:
             logger.info("[CardDetection] No card-shaped region found")
             return self._failed_detection()
 
+        quad = self._refine_quad(gray, quad)
         crop = self._warp(img_array, quad)
         x, y, bw, bh = cv2.boundingRect(quad.astype(np.int32))
         contour = quad.astype(np.int32).reshape(-1, 1, 2)
@@ -192,6 +193,72 @@ class CardDetectionService:
         s = pts.sum(axis=1)
         d = np.diff(pts, axis=1).ravel()
         return np.array([pts[np.argmin(s)], pts[np.argmin(d)], pts[np.argmax(s)], pts[np.argmax(d)]], dtype=np.float32)
+
+    def _refine_quad(self, gray: np.ndarray, quad: np.ndarray) -> np.ndarray:
+        """
+        Move each side of `quad` (tl, tr, br, bl, full-resolution pixels) onto the card's
+        actual edge.
+
+        The search runs on a downscaled image and traces a contour that edge closing has
+        blurred, so its corners can be a few pixels off. On a thin border that is enough
+        to skew centering. For each side, this finds the outermost strong edge along short
+        lines across the rough side, fits a straight line through those points, and
+        intersects neighboring lines. A side that can't be refined keeps its rough line;
+        if the result strays too far, the rough quad is kept.
+        """
+        img = cv2.GaussianBlur(gray, (3, 3), 0).astype(np.float32)
+        center = quad.mean(axis=0)
+        reach = max(4.0, 0.012 * max(self._side_lengths(quad)))  # how far off the rough side may be
+        step = 0.5
+        offsets = np.arange(reach, -reach - step / 2, -step, dtype=np.float32)  # outside -> inside
+        along = np.linspace(0.12, 0.88, 60, dtype=np.float32)  # middle of each side, clear of rounded corners
+
+        lines = []
+        for i in range(4):
+            p0, p1 = quad[i], quad[(i + 1) % 4]
+            direction = (p1 - p0) / max(1e-6, float(np.linalg.norm(p1 - p0)))
+            normal = np.array([-direction[1], direction[0]], dtype=np.float32)
+            if np.dot((p0 + p1) / 2 - center, normal) < 0:
+                normal = -normal  # point away from the card
+            base = p0[None, :] + along[:, None] * (p1 - p0)[None, :]
+            samples = base[:, None, :] + offsets[None, :, None] * normal[None, None, :]
+            profiles = cv2.remap(img, samples[..., 0], samples[..., 1], cv2.INTER_LINEAR,
+                                 borderMode=cv2.BORDER_REPLICATE)
+            grads = np.abs(np.diff(profiles, axis=1))
+
+            points = []
+            for b, g in zip(base, grads):
+                peak = float(g.max())
+                if peak < 12:  # no clear edge on this line
+                    continue
+                k = int(np.argmax(g >= 0.5 * peak))  # outermost strong edge
+                while k + 1 < len(g) and g[k + 1] > g[k]:
+                    k += 1
+                offset = offsets[k] - step / 2
+                if 0 < k < len(g) - 1:  # sub-pixel peak
+                    denom = g[k - 1] - 2 * g[k] + g[k + 1]
+                    if denom < 0:
+                        offset -= step * 0.5 * (g[k - 1] - g[k + 1]) / denom
+                points.append(b + offset * normal)
+
+            if len(points) < 15:
+                lines.append((p0, direction))
+                continue
+            vx, vy, x0, y0 = cv2.fitLine(np.array(points, np.float32), cv2.DIST_HUBER, 0, 0.01, 0.01).ravel()
+            lines.append((np.array([x0, y0], np.float32), np.array([vx, vy], np.float32)))
+
+        refined = []
+        for i in range(4):
+            (a, da), (b, db) = lines[i - 1], lines[i]  # corner i joins side i-1 and side i
+            cross = da[0] * db[1] - da[1] * db[0]
+            if abs(cross) < 1e-3:
+                return quad
+            t = ((b[0] - a[0]) * db[1] - (b[1] - a[1]) * db[0]) / cross
+            refined.append(a + t * da)
+        refined = np.array(refined, dtype=np.float32)
+        if np.max(np.linalg.norm(refined - quad, axis=1)) > 2 * reach:
+            return quad
+        return refined
 
     @staticmethod
     def _side_lengths(quad: np.ndarray):
