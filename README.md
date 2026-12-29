@@ -101,7 +101,8 @@ How the service is set up, and why:
 - **One scan per instance (`--concurrency 1`).** The image analysis blocks while it runs, so each instance handles one scan, and Cloud Run starts more instances for more scans.
 - **At most 3 instances (`-MaxInstances`).** This caps both cost and how many scans run at once.
 - **Hybrid grading:** `.\deploy-cloudrun.ps1 -Project your-project-id -Hybrid` turns it on. The first time, it asks for your Anthropic API key without showing it, and stores it in Secret Manager (`anthropic-api-key`). Each scan then costs a few cents.
-- **If the build fails with a permissions error:** some newer projects don't give Cloud Build's service account enough access. The error message names the account and the role it needs; grant that under IAM.
+- **Build permissions:** new projects don't give the default compute service account the right to build, so the script grants it the Cloud Run Builder role (`roles/run.builder`). If a build still fails with a permissions error, the message names the account; grant the role it asks for under IAM.
+- **Antivirus that scans HTTPS** (AVG, Avast and others) makes every gcloud call fail with `CERTIFICATE_VERIFY_FAILED`. Give gcloud a copy of its certificate bundle with the antivirus root certificate appended, and point `gcloud config set core/custom_ca_certs_file <file>` at it.
 
 ### Checks
 

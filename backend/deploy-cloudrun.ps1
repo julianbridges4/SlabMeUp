@@ -31,17 +31,32 @@ $ErrorActionPreference = "Stop"
 $ApiKeySecret = "slabmeup-api-key"
 $AnthropicSecret = "anthropic-api-key"
 
-function Invoke-Gcloud {
-    & gcloud @args
-    if ($LASTEXITCODE -ne 0) { throw "gcloud $($args -join ' ') failed (exit code $LASTEXITCODE)" }
+$GcloudCommand = Get-Command gcloud.cmd -ErrorAction SilentlyContinue
+if (-not $GcloudCommand) {
+    throw "gcloud is not installed. Get it from https://cloud.google.com/sdk/docs/install, then run: gcloud auth login"
 }
+# gcloud.cmd, not the gcloud.ps1 wrapper: gcloud writes progress to stderr, and inside a
+# script Windows PowerShell turns that into a terminating error under "Stop"
+$Gcloud = $GcloudCommand.Source
 
-function Test-Secret([string]$Name) {
-    # Windows PowerShell turns a program's error output into a terminating error under "Stop"
+function Invoke-Gcloud {
     $previous = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
-        & gcloud secrets describe $Name --project $Project --format "value(name)" 2>&1 | Out-Null
+        & $Gcloud @args
+        $code = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previous
+    }
+    if ($code -ne 0) { throw "gcloud $($args -join ' ') failed (exit code $code)" }
+}
+
+function Test-Secret([string]$Name) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $Gcloud secrets describe $Name --project $Project --format "value(name)" 2>&1 | Out-Null
         return ($LASTEXITCODE -eq 0)
     }
     finally {
@@ -61,9 +76,6 @@ function New-SecretFromText([string]$Name, [string]$Value) {
     }
 }
 
-if (-not (Get-Command gcloud -ErrorAction SilentlyContinue)) {
-    throw "gcloud is not installed. Get it from https://cloud.google.com/sdk/docs/install, then run: gcloud auth login"
-}
 
 Write-Host "== Project $Project, region $Region"
 Invoke-Gcloud config set project $Project
@@ -99,6 +111,10 @@ foreach ($name in @($ApiKeySecret) + $(if ($Hybrid) { @($AnthropicSecret) } else
     Invoke-Gcloud secrets add-iam-policy-binding $name --project $Project --member $runAs `
         --role roles/secretmanager.secretAccessor --quiet --format none
 }
+
+# Builds from source also run as that account, and new projects no longer give it the rights to build
+Invoke-Gcloud projects add-iam-policy-binding $Project --member $runAs `
+    --role roles/run.builder --condition None --quiet --format none
 
 Write-Host "== Building and deploying (takes a few minutes)"
 # --concurrency 1: the image analysis blocks while it runs, so one scan per instance;
