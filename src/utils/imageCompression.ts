@@ -1,4 +1,5 @@
 import * as FileSystem from "expo-file-system/legacy";
+import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import { Image, Platform } from "react-native";
 
 /**
@@ -65,29 +66,25 @@ export async function compressImage(
       return imageUri;
     }
 
-    // For native, use ImageManipulator if available
+    const context = ImageManipulator.manipulate(imageUri);
     try {
-      const { manipulateAsync, SaveFormat } = require("expo-image-manipulator");
-      const result = await manipulateAsync(
-        imageUri,
-        [
-          {
-            resize: {
-              width: Math.round(newWidth),
-              height: Math.round(newHeight),
-            },
-          },
-        ],
-        { compress: quality, format: SaveFormat.JPEG },
-      );
-
-      console.log(`[ImageCompression] Compression successful: ${result.uri}`);
-      return result.uri;
-    } catch {
-      console.warn(
-        `[ImageCompression] Image manipulation not available, using original`,
-      );
-      return imageUri;
+      context.resize({
+        width: Math.round(newWidth),
+        height: Math.round(newHeight),
+      });
+      const image = await context.renderAsync();
+      try {
+        const result = await image.saveAsync({
+          compress: quality,
+          format: SaveFormat.JPEG,
+        });
+        console.log(`[ImageCompression] Compression successful: ${result.uri}`);
+        return result.uri;
+      } finally {
+        image.release();
+      }
+    } finally {
+      context.release();
     }
   } catch (error) {
     console.error("[ImageCompression] Compression failed:", error);

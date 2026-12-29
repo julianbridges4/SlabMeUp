@@ -1,10 +1,10 @@
 import ConfirmModal from "@/src/components/ConfirmModal";
 import CardDefectViewer from "@/src/components/CardDefectViewer";
 import InlineNotice from "@/src/components/InlineNotice";
+import ZoomableImage from "@/src/components/ZoomableImage";
 import { CardContext, type Card } from "@/src/context/CardContext";
-import React, { useContext, useEffect, useRef, useState } from "react";
+import React, { useContext, useEffect, useState } from "react";
 import {
-  Animated,
   FlatList,
   Image,
   Modal,
@@ -16,12 +16,7 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import {
-  GestureHandlerRootView,
-  PanGestureHandler,
-  PinchGestureHandler,
-  State,
-} from "react-native-gesture-handler";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { getGradeColor, getGradeLabel } from "@/src/utils/grades";
 
 export default function CollectionScreen() {
@@ -47,94 +42,16 @@ export default function CollectionScreen() {
 
   const responsive = getResponsiveStyles();
   const [zoomedImageUri, setZoomedImageUri] = useState<string | null>(null);
-  const [zoomScale, setZoomScale] = useState(1);
-  // Created once and never replaced; state rather than a ref so render may read them
-  const [animatedScale] = useState(() => new Animated.Value(1));
-  const [animatedPanX] = useState(() => new Animated.Value(0));
-  const [animatedPanY] = useState(() => new Animated.Value(0));
-  const lastScaleRef = useRef(1);
-  const lastPanRef = useRef({ x: 0, y: 0 });
-  const containerDimensionsRef = useRef({ x: 0, y: 0, width: 0, height: 0 });
-
-  // Handle pinch gesture (zoom)
-  const onPinchEvent = Animated.event(
-    [
-      {
-        nativeEvent: { scale: animatedScale },
-      },
-    ],
-    { useNativeDriver: false },
-  );
-
-  const onPinchHandlerStateChange = (event: any) => {
-    if (event.nativeEvent.oldState === State.ACTIVE) {
-      // Pinch ended - clamp scale between 1 and 4
-      const newScale = Math.max(1, Math.min(4, event.nativeEvent.scale));
-      setZoomScale(newScale);
-      lastScaleRef.current = newScale;
-
-      // Reset pan if zoomed out to 1x
-      if (newScale === 1) {
-        animatedPanX.setValue(0);
-        animatedPanY.setValue(0);
-        lastPanRef.current = { x: 0, y: 0 };
-      }
-    }
-  };
-
-  // Handle pan gesture (drag)
-  const onPanEvent = Animated.event(
-    [
-      {
-        nativeEvent: {
-          translationX: animatedPanX,
-          translationY: animatedPanY,
-        },
-      },
-    ],
-    { useNativeDriver: false },
-  );
-
-  const onPanHandlerStateChange = (event: any) => {
-    if (event.nativeEvent.oldState === State.ACTIVE && zoomScale > 1) {
-      // Pan ended - constrain to limits
-      const maxPanDistance = ((zoomScale - 1) * 150) / 2;
-
-      const newPanX = Math.max(
-        -maxPanDistance,
-        Math.min(maxPanDistance, event.nativeEvent.translationX),
-      );
-      const newPanY = Math.max(
-        -maxPanDistance,
-        Math.min(maxPanDistance, event.nativeEvent.translationY),
-      );
-
-      lastPanRef.current = { x: newPanX, y: newPanY };
-    }
-  };
+  const [isZoomed, setIsZoomed] = useState(false);
 
   const closeZoomedImage = () => {
     setZoomedImageUri(null);
-    setZoomScale(1);
-    animatedScale.setValue(1);
-    animatedPanX.setValue(0);
-    animatedPanY.setValue(0);
-    lastPanRef.current = { x: 0, y: 0 };
+    setIsZoomed(false);
   };
 
   useEffect(() => {
     loadCards();
   }, [loadCards]);
-
-  // Update pan when zoom scale changes
-  useEffect(() => {
-    if (zoomScale === 1) {
-      animatedPanX.setValue(0);
-      animatedPanY.setValue(0);
-      lastPanRef.current = { x: 0, y: 0 };
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [zoomScale]);
 
   const handleDelete = (cardId: string) => {
     // show inline confirm modal
@@ -274,54 +191,17 @@ export default function CollectionScreen() {
           <Pressable
             style={styles.zoomOverlay}
             onPress={() => {
-              if (zoomScale === 1) {
+              if (!isZoomed) {
                 closeZoomedImage();
               }
             }}
           >
             {zoomedImageUri && (
-              <GestureHandlerRootView
-                style={styles.gestureContainer}
-                onLayout={(e) => {
-                  const { x, y, width, height } = e.nativeEvent.layout;
-                  containerDimensionsRef.current = { x, y, width, height };
-                }}
-              >
-                <PinchGestureHandler
-                  onGestureEvent={onPinchEvent}
-                  onHandlerStateChange={onPinchHandlerStateChange}
-                >
-                  <Animated.View
-                    style={[
-                      styles.pinchContainer,
-                      { transform: [{ scale: animatedScale }] },
-                    ]}
-                  >
-                    <PanGestureHandler
-                      onGestureEvent={onPanEvent}
-                      onHandlerStateChange={onPanHandlerStateChange}
-                      enabled={zoomScale > 1}
-                    >
-                      <Animated.View
-                        style={[
-                          styles.zoomedImageContainer,
-                          {
-                            transform: [
-                              { translateX: animatedPanX },
-                              { translateY: animatedPanY },
-                            ],
-                          },
-                        ]}
-                      >
-                        <Animated.Image
-                          source={{ uri: zoomedImageUri }}
-                          style={styles.zoomedImage}
-                          resizeMode="contain"
-                        />
-                      </Animated.View>
-                    </PanGestureHandler>
-                  </Animated.View>
-                </PinchGestureHandler>
+              <GestureHandlerRootView style={styles.gestureContainer}>
+                <ZoomableImage
+                  uri={zoomedImageUri}
+                  onZoomedChange={setIsZoomed}
+                />
               </GestureHandlerRootView>
             )}
             <Text style={styles.zoomInstructions}>
@@ -472,19 +352,6 @@ const styles = StyleSheet.create({
   },
   gestureContainer: {
     flex: 1,
-    width: "100%",
-    height: "100%",
-  },
-  pinchContainer: {
-    flex: 1,
-    width: "100%",
-    height: "100%",
-  },
-  zoomedImageContainer: {
-    width: "100%",
-    height: "100%",
-  },
-  zoomedImage: {
     width: "100%",
     height: "100%",
   },
