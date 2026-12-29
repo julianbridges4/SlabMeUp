@@ -32,7 +32,7 @@ export default function RootLayout() {
           options={{
             title: "Scan",
             tabBarIcon: ({ color }) => (
-              <MaterialCommunityIcons name="camera" size={24} color={color} />
+              <MaterialCommunityIcons name="camera" size={24} color={color as string} />
             ),
             headerShown: false,
           }}
@@ -45,7 +45,7 @@ export default function RootLayout() {
               <MaterialCommunityIcons
                 name="folder-multiple"
                 size={24}
-                color={color}
+                color={color as string}
               />
             ),
           }}
@@ -58,7 +58,7 @@ export default function RootLayout() {
               <MaterialCommunityIcons
                 name="chart-box"
                 size={24}
-                color={color}
+                color={color as string}
               />
             ),
           }}

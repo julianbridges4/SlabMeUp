@@ -48,9 +48,10 @@ export default function CollectionScreen() {
   const responsive = getResponsiveStyles();
   const [zoomedImageUri, setZoomedImageUri] = useState<string | null>(null);
   const [zoomScale, setZoomScale] = useState(1);
-  const animatedScale = useRef(new Animated.Value(1)).current;
-  const animatedPanX = useRef(new Animated.Value(0)).current;
-  const animatedPanY = useRef(new Animated.Value(0)).current;
+  // Created once and never replaced; state rather than a ref so render may read them
+  const [animatedScale] = useState(() => new Animated.Value(1));
+  const [animatedPanX] = useState(() => new Animated.Value(0));
+  const [animatedPanY] = useState(() => new Animated.Value(0));
   const lastScaleRef = useRef(1);
   const lastPanRef = useRef({ x: 0, y: 0 });
   const containerDimensionsRef = useRef({ x: 0, y: 0, width: 0, height: 0 });
