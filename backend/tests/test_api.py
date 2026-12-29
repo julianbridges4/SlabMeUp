@@ -20,7 +20,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import main  # noqa: E402
 from schemas import BatchAnalyzeResponse  # noqa: E402
-from synthetic import CARD_H, CARD_W, make_card, make_chrome_card, make_photo, make_slab, to_jpeg  # noqa: E402
+from synthetic import (  # noqa: E402
+    CARD_H, CARD_W, make_card, make_chrome_card, make_marble, make_photo, make_slab, place_on, to_jpeg,
+)
 
 client = TestClient(main.app)
 
@@ -142,6 +144,23 @@ def test_finds_card_inside_psa_slab(angle):
     assert abs(size["width"] - CARD_W) <= 8 and abs(size["height"] - CARD_H) <= 8
     c = data["centering"]
     assert abs(c["left"] - 30) <= 5 and abs(c["right"] - 50) <= 5
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+def test_finds_light_card_on_marble(seed):
+    # A pale chrome card on light veined marble, with a shadow across the bottom: no
+    # closed outline, so this relies on fitting the card's sides as lines
+    photo = place_on(make_marble(seed=seed), make_chrome_card(seed=seed), angle=3.0 - 2 * seed)
+    data = analyze(to_jpeg(photo))
+    assert data["success"], data.get("error")
+    size = data["analysis_size"]
+    assert abs(size["width"] - CARD_W) <= 6 and abs(size["height"] - CARD_H) <= 6
+
+
+@pytest.mark.parametrize("seed", [10, 11, 12])
+def test_marble_without_a_card_is_not_taken_for_one(seed):
+    data = analyze(to_jpeg(make_marble(seed=seed)))
+    assert data["success"] is False
 
 
 def test_no_card_is_reported_not_guessed():

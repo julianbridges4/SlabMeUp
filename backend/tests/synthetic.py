@@ -76,6 +76,41 @@ def make_photo(card: np.ndarray, angle=4.0, size=(900, 1200), bg=55) -> np.ndarr
     return photo
 
 
+def make_marble(size=(900, 1200), seed=0) -> np.ndarray:
+    """A light marble countertop: pale mottled stone with thin gray veins."""
+    w, h = size
+    rng = np.random.default_rng(seed)
+    mottle = cv2.resize(rng.normal(0, 1, (h // 60, w // 60)), (w, h), interpolation=cv2.INTER_CUBIC)
+    stone = 222 + 10 * mottle + rng.normal(0, 3, (h, w))
+    veins = np.zeros((h, w), np.uint8)
+    for _ in range(30):
+        pts = [rng.integers(0, w), rng.integers(0, h)]
+        path = [tuple(pts)]
+        for _ in range(12):
+            pts = [pts[0] + rng.integers(-60, 61), pts[1] + rng.integers(-60, 61)]
+            path.append(tuple(int(v) for v in pts))
+        cv2.polylines(veins, [np.array(path, np.int32)], False, 255, int(rng.integers(1, 3)))
+    stone -= 0.25 * cv2.GaussianBlur(veins, (3, 3), 0)
+    return np.repeat(np.clip(stone, 0, 255).astype(np.uint8)[..., None], 3, axis=2)
+
+
+def place_on(background: np.ndarray, card: np.ndarray, angle=3.0, shadow=True) -> np.ndarray:
+    """Place a card on `background`, rotated by `angle` degrees, with a soft shadow
+    falling across the lower part of the photo (as from a phone held overhead)."""
+    photo = background.astype(np.float32).copy()
+    h, w = photo.shape[:2]
+    ch, cw = card.shape[:2]
+    m = cv2.getRotationMatrix2D((cw / 2, ch / 2), angle, 1.0)
+    m[0, 2] += (w - cw) / 2
+    m[1, 2] += (h - ch) / 2
+    mask = cv2.warpAffine(np.full((ch, cw), 255, np.uint8), m, (w, h)) > 0
+    photo[mask] = cv2.warpAffine(card, m, (w, h))[mask]
+    if shadow:
+        yy = np.arange(h, dtype=np.float32)[:, None]
+        photo *= (1.0 - 0.35 / (1.0 + np.exp(-(yy - 0.68 * h) / 25.0)))[..., None]
+    return np.clip(photo, 0, 255).astype(np.uint8)
+
+
 def to_jpeg(image: np.ndarray, exif_orientation: int = None) -> bytes:
     pil = Image.fromarray(image)
     buf = io.BytesIO()
