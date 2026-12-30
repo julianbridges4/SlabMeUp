@@ -14,7 +14,8 @@ You take a photo, a Python backend analyzes it, and the app suggests a grade. Yo
 - **Hybrid grading is available but off by default, and untested on real cards.** With `SLABMEUP_GRADER=hybrid`, OpenCV still measures centering, and Claude judges surface, edges and corners from the straightened card plus close-ups of its corners. Each scan then sends the card photo to the Anthropic API and costs a few cents. If the call fails, the grade falls back to the built-in checks and the reasoning says so. See [Hybrid grading](#hybrid-grading).
 - **Checks that can't run are left out.** For example, centering can't be measured on a card with no border. The grade is based on the remaining checks, those left out are listed, and confidence is lowered.
 - **[ml/](ml/) is placeholder code.** It contains sketches of TFLite and Core ML integration that are not used, and [backend/models/](backend/models/) is empty.
-- **The backend runs on your PC.** To reach it from a phone, you use your local network or an ngrok tunnel. Nothing is deployed.
+- **The backend is hosted on Google Cloud Run**, with OpenCV grading (hybrid is off). See [Hosting on Google Cloud Run](#hosting-on-google-cloud-run). You can still run it on your PC for development.
+- **The app runs through Expo Go** (Expo SDK 58), which needs your PC running `npx expo start` on the same Wi-Fi as the phone. There's no installable build yet.
 
 ## How it fits together
 
@@ -44,7 +45,9 @@ npm start          # Expo Go: scan the QR code
 npm run web        # browser at http://localhost:8081
 ```
 
-The app finds the backend through `EXPO_PUBLIC_BACKEND_URL` in `.env` (copy `.env.example`). If that isn't set, it uses `http://localhost:8000`. A phone can't reach `localhost` on your PC, so for a phone use your PC's LAN IP (for example `http://192.168.1.20:8000`) or an ngrok URL.
+The app finds the backend through `EXPO_PUBLIC_BACKEND_URL` in `.env` (copy `.env.example`). If that isn't set, it uses `http://localhost:8000`. A phone can't reach `localhost` on your PC, so for a phone use the Cloud Run URL (see [Hosting on Google Cloud Run](#hosting-on-google-cloud-run)), your PC's LAN IP (for example `http://192.168.1.20:8000`) or an ngrok URL.
+
+Expo Go only opens projects built for its own SDK version, and the app stores carry only the newest one. If Expo Go says the project is incompatible, the project needs an Expo SDK upgrade. Expo Go also needs the CLI signed in to the same Expo account: run `npx expo login` once.
 
 ### Backend (Windows)
 

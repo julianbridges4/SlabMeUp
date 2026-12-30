@@ -9,7 +9,7 @@ from PIL import Image, ImageEnhance
 import io
 import base64
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -293,9 +293,8 @@ class ImageProcessingService:
         PSA-style centering: how evenly the printed area sits inside the card's border.
 
         Pass the deskewed card crop with boundaries covering the whole image (or a
-        photo plus the card's boundaries). Margins are measured by sampling the border
-        color just inside the card edge and walking inward from each side until most
-        of the row/column no longer matches it.
+        photo plus the card's boundaries). Each side's border width is measured at every
+        point along it, against that point's own border color (see _side_margin).
 
         Returns margins in pixels of the card region, h/v balance (1 = perfect) and a
         score aligned with PSA's centering limits. Full-bleed (borderless) cards and
@@ -306,42 +305,32 @@ class ImageProcessingService:
             x, y = int(card_boundaries.get("x", 0)), int(card_boundaries.get("y", 0))
             w, h = int(card_boundaries.get("width", 0)), int(card_boundaries.get("height", 0))
             if w <= 0 or h <= 0 or x < 0 or y < 0 or x + w > img.shape[1] or y + h > img.shape[0]:
+                logger.info("[Centering] skipped: card region outside the image")
                 return self._default_centering_result()
-            card = cv2.GaussianBlur(img[y:y + h, x:x + w], (5, 5), 0).astype(np.int16)
+            # Median, not Gaussian: it removes noise without moving edges. A Gaussian spreads
+            # the art's edge outward and shaves pixels off every margin, which on a thin
+            # border makes off-centering look worse than it is.
+            card = cv2.medianBlur(np.ascontiguousarray(img[y:y + h, x:x + w]), 3).astype(np.int16)
 
-            # Skip a thin rim where the crop may include background or rounded corners
-            rim = max(2, int(min(w, h) * 0.015))
-            sample = max(2, int(min(w, h) * 0.02))
-            ring = np.concatenate([
-                card[rim:rim + sample, rim:w - rim].reshape(-1, 3),
-                card[h - rim - sample:h - rim, rim:w - rim].reshape(-1, 3),
-                card[rim:h - rim, rim:rim + sample].reshape(-1, 3),
-                card[rim:h - rim, w - rim - sample:w - rim].reshape(-1, 3),
-            ])
-            border_color = np.median(ring, axis=0)
-            # A real border is a fairly uniform band; busy art right at the edge means full-bleed
-            if np.mean(np.abs(ring - border_color).max(axis=1) < 40) < 0.7:
-                return self._default_centering_result()
-
-            differs = np.abs(card - border_color).max(axis=2) > 40  # True where it's not border
-
-            def inset(profile: np.ndarray, limit: int) -> Optional[int]:
-                # First line (from the edge) where most pixels are no longer border color
-                for i in range(rim, limit):
-                    if profile[i] > 0.5:
-                        return i
-                return None
-
-            mid_rows = slice(int(h * 0.2), int(h * 0.8))
-            mid_cols = slice(int(w * 0.2), int(w * 0.8))
-            col_profile = differs[mid_rows, :].mean(axis=0)
-            row_profile = differs[:, mid_cols].mean(axis=1)
-            left = inset(col_profile, int(w * 0.35))
-            right = inset(col_profile[::-1], int(w * 0.35))
-            top = inset(row_profile, int(h * 0.35))
-            bottom = inset(row_profile[::-1], int(h * 0.35))
-            if None in (left, right, top, bottom):
-                return self._default_centering_result()
+            # The band that gives each point's border color sits just inside the edge. It is
+            # thin, so borders down to about 1.5% of the card's width still lie beyond it.
+            rim = max(1, round(min(w, h) * 0.006))
+            sample = max(2, round(min(w, h) * 0.006))
+            # Each side seen from its edge: (depth, along, 3), depth 0 at the edge
+            sides = {
+                "left": card.transpose(1, 0, 2),
+                "right": card[:, ::-1].transpose(1, 0, 2),
+                "top": card,
+                "bottom": card[::-1],
+            }
+            margins = {}
+            for name, side in sides.items():
+                margin, problem = self._side_margin(side, rim, sample)
+                if margin is None:
+                    logger.info(f"[Centering] skipped: no border on the {name} side ({problem}; full-bleed card?)")
+                    return self._default_centering_result()
+                margins[name] = margin
+            left, right, top, bottom = (margins[s] for s in ("left", "right", "top", "bottom"))
 
             def balance(a: int, b: int) -> float:
                 return 1.0 - abs(a - b) / (a + b)
@@ -364,6 +353,63 @@ class ImageProcessingService:
         except Exception as e:
             logger.error(f"Card centering analysis failed: {str(e)}")
             return self._default_centering_result()
+
+    # Tests that a side's edge band is a border, not artwork running to the edge (medians
+    # over the points along the side). Measured on a real chrome card, synthetic printed
+    # borders and synthetic full-bleed art, which they separate widely:
+    # - how much the edge color may change from one point to the next (real 0.5-1, noisy art 64)
+    BORDER_MAX_ROUGHNESS = 12
+    # - how much the border's width may jump between neighboring points, in pixels
+    BORDER_MAX_JUMP = 2
+    # - how much the color must change across the border's inner edge (real 78-138, soft art 6-26)
+    BORDER_MIN_STEP = 40
+
+    def _side_margin(self, side: np.ndarray, rim: int, sample: int) -> Tuple[Optional[float], str]:
+        """
+        Width of one side's border, or None and the reason it isn't a border.
+
+        `side` is the card seen from that side: (depth, along, 3), depth 0 at the edge.
+        Each point along the side gets its own border color, from a thin band just inside
+        the edge, because a border's color can vary: chrome cards reflect their
+        surroundings, so one side can be gold, another gray and another dark. The border's
+        width at a point is how far in its color holds. Frames are often curved, so the
+        width varies along the side; the median from 15% to 85% of the way along is
+        used, leaving out the corners. Comparing medians of opposite sides compares like
+        with like, since card designs are usually mirror-symmetric.
+        """
+        depth, along = side.shape[:2]
+        view = side[:, int(along * 0.15):int(along * 0.85)]
+        start, limit = rim + sample, int(depth * 0.35)
+        if limit <= start + 1:
+            return None, "card too small to measure"
+
+        local = np.median(view[rim:start], axis=0)  # border color at each point
+        # A border's color changes smoothly along the side (print, or chrome's reflections);
+        # artwork running to the edge changes abruptly from point to point
+        roughness = float(np.median(np.abs(np.diff(local, axis=0)).max(axis=1)))
+        if roughness > self.BORDER_MAX_ROUGHNESS:
+            return None, f"edge color changes abruptly along the side (roughness {roughness:.0f})"
+
+        differs = np.abs(view[start:limit] - local[None]).max(axis=2) > 40  # True where it's not border
+        found = differs.any(axis=0)
+        if found.mean() < 0.6:
+            return None, f"inner edge found at only {found.mean():.0%} of points"
+        points = np.nonzero(found)[0]
+        widths = np.argmax(differs, axis=0)[points] + start
+        # A border's inner edge is a line, so its width changes gradually; widths that
+        # jump around are wherever the artwork happens to change color
+        jump = float(np.median(np.abs(np.diff(widths)))) if len(widths) > 1 else 0.0
+        if jump > self.BORDER_MAX_JUMP:
+            return None, f"inner edge isn't a line (width jumps {jump:.0f} px between points)"
+        # ...and it is printed, so the color changes sharply there. Soft artwork that runs
+        # to the edge drifts past the threshold gradually.
+        reach = max(2, round(min(depth, along) * 0.004))
+        before = view[np.clip(widths - reach, 0, depth - 1), points]
+        after = view[np.clip(widths + reach, 0, depth - 1), points]
+        step = float(np.median(np.abs(after - before).max(axis=1)))
+        if step < self.BORDER_MIN_STEP:
+            return None, f"inner edge is soft (color changes {step:.0f} across it)"
+        return float(np.median(widths)), ""
 
     def _default_centering_result(self) -> Dict[str, Any]:
         """Centering could not be measured; score None keeps it out of the grade."""

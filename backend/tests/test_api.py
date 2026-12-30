@@ -10,6 +10,7 @@ import base64
 import sys
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
@@ -19,7 +20,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import main  # noqa: E402
 from schemas import BatchAnalyzeResponse  # noqa: E402
-from synthetic import CARD_H, CARD_W, make_card, make_photo, make_slab, to_jpeg  # noqa: E402
+from synthetic import (  # noqa: E402
+    CARD_H, CARD_W, make_card, make_chrome_card, make_marble, make_photo, make_slab, place_on, to_jpeg,
+)
 
 client = TestClient(main.app)
 
@@ -71,6 +74,60 @@ def test_well_centered_card_scores_full_centering():
     assert data["centering"]["score"] == pytest.approx(1.0)
 
 
+@pytest.mark.parametrize("scale", [0.73, 1.0])  # 0.73: card ~365 px wide, like a phone scan sent at 640x960
+@pytest.mark.parametrize("border", [8, 10, 15])  # 1.6%, 2% and 3% of the card's width: common on modern cards
+def test_thin_border_is_measured(border, scale):
+    photo = make_photo(make_card(left=border, right=border, top=border, bottom=border), angle=2.0)
+    if scale != 1.0:
+        photo = cv2.resize(photo, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    c = analyze(to_jpeg(photo))["centering"]
+    assert c["score"] is not None, "a thin border was taken for a full-bleed card"
+    expected = border * scale
+    for side in ("left", "right", "top", "bottom"):
+        assert abs(c[side] - expected) <= 3
+
+
+def test_thin_off_center_border_is_capped():
+    # make_card's 2 px outline around the art takes a pixel from each margin, so these
+    # borders are 11 / 15 px (2% / 3% of the width): 58/42, mid-way in PSA 9's 55-60 band
+    c = analyze(to_jpeg(make_photo(make_card(left=12, right=16, top=13, bottom=13), angle=2.0)))["centering"]
+    assert c["score"] == pytest.approx(8 / 9)
+
+
+def chrome_width(base, bulge):
+    """Border width _side_margin reports for make_chrome_card: the median over 15-85% of
+    the side of base + bulge * sin(pi * t), reached where |t - 0.5| = 0.175."""
+    return base + bulge * np.sin(np.pi * 0.325)
+
+
+def test_chrome_border_is_measured():
+    # Border color differs by side (gold, gray, pale, dark) and drifts along each side,
+    # and the frame is curved; left 18 and right 26 at the ends, 8 px deeper mid-way
+    c = analyze(to_jpeg(make_photo(make_chrome_card(left=18, right=26, top=22, bottom=22), angle=2.0)))["centering"]
+    assert c["score"] is not None, "a chrome border was taken for a full-bleed card"
+    for side, base in (("left", 18), ("right", 26), ("top", 22), ("bottom", 22)):
+        assert abs(c[side] - chrome_width(base, 8)) <= 3, side
+    # 25 / 33 px: 43/57, inside PSA 9's 55-60 band
+    assert c["score"] == pytest.approx(8 / 9)
+
+
+def test_centered_chrome_card_scores_full_centering():
+    c = analyze(to_jpeg(make_photo(make_chrome_card(), angle=-3.0)))["centering"]
+    assert c["score"] == pytest.approx(1.0)
+
+
+def test_soft_full_bleed_art_leaves_centering_unassessed():
+    # Smooth artwork right to the edge: even and gradual like a border, but with no
+    # printed inner edge, so it must not be measured as one
+    rng = np.random.default_rng(5)
+    blobs = rng.integers(0, 255, (CARD_H // 12, CARD_W // 12, 3)).astype(np.uint8)
+    card = cv2.resize(cv2.GaussianBlur(blobs, (3, 3), 0), (CARD_W, CARD_H), interpolation=cv2.INTER_CUBIC)
+    data = analyze(to_jpeg(make_photo(card, bg=230)))
+    assert data["success"]
+    assert data["centering"]["score"] is None
+    assert "centering" in data["psa_grade"]["unassessed"]
+
+
 def test_exif_rotation_is_applied():
     # Pixels stored rotated 90 degrees counter-clockwise; orientation 6 says "rotate clockwise to view"
     photo = np.rot90(make_photo(make_card(left=30, right=50))).copy()
@@ -87,6 +144,23 @@ def test_finds_card_inside_psa_slab(angle):
     assert abs(size["width"] - CARD_W) <= 8 and abs(size["height"] - CARD_H) <= 8
     c = data["centering"]
     assert abs(c["left"] - 30) <= 5 and abs(c["right"] - 50) <= 5
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+def test_finds_light_card_on_marble(seed):
+    # A pale chrome card on light veined marble, with a shadow across the bottom: no
+    # closed outline, so this relies on fitting the card's sides as lines
+    photo = place_on(make_marble(seed=seed), make_chrome_card(seed=seed), angle=3.0 - 2 * seed)
+    data = analyze(to_jpeg(photo))
+    assert data["success"], data.get("error")
+    size = data["analysis_size"]
+    assert abs(size["width"] - CARD_W) <= 6 and abs(size["height"] - CARD_H) <= 6
+
+
+@pytest.mark.parametrize("seed", [10, 11, 12])
+def test_marble_without_a_card_is_not_taken_for_one(seed):
+    data = analyze(to_jpeg(make_marble(seed=seed)))
+    assert data["success"] is False
 
 
 def test_no_card_is_reported_not_guessed():

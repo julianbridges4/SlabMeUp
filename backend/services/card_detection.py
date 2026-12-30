@@ -32,6 +32,10 @@ class CardDetectionService:
         # short side / long side. Cards are 0.714; the margin allows for perspective.
         # Kept clear of PSA slabs (0.605) so a slab is never taken for the card.
         self.aspect_ratio_range = (0.64, 0.80)
+        # Tighter for the line search: lines inside the card (nameplate, frame) can stand
+        # in for a weak side and give a quad that's card-like but too short. A card photo
+        # with a slight tilt measured 0.74; one with an inner line taken for a side, 0.79.
+        self.line_aspect_range = (0.66, 0.77)
         # PSA slab: 3.25 x 5.375 in holder; the 2.5 x 3.5 in card covers about half of it
         self.slab_aspect_range = (0.56, 0.635)
         self.card_in_slab_area = (0.35, 0.65)
@@ -58,9 +62,16 @@ class CardDetectionService:
         if quad is None and found is not None:
             quad, method = self._order_corners(found[0] / scale), found[1]
         if quad is None:
+            # No closed outline: a card on a light, busy surface (marble, wood grain)
+            # often leaves only broken pieces of its edge. Try fitting its sides as lines.
+            lines = self._quad_from_lines(small, self.line_aspect_range, (self.min_area_ratio, self.max_area_ratio))
+            if lines is not None:
+                quad, method = self._order_corners(lines / scale), "lines"
+        if quad is None:
             logger.info("[CardDetection] No card-shaped region found")
             return self._failed_detection()
 
+        quad = self._refine_quad(gray, quad)
         crop = self._warp(img_array, quad)
         x, y, bw, bh = cv2.boundingRect(quad.astype(np.int32))
         contour = quad.astype(np.int32).reshape(-1, 1, 2)
@@ -128,6 +139,131 @@ class CardDetectionService:
         """The largest matching quad, or None."""
         return max(self._all_quads(gray, aspect_range, area_range), key=lambda q: self._area(q[0]), default=None)
 
+    # -- backup search: the card's sides as straight lines ----------------------
+
+    MAX_LINES = 24  # longest merged lines taken from each edge map; keeps the pairing search small
+    MIN_SIDE_SUPPORT = 0.55  # share of each side that must lie on an edge
+    MIN_MEAN_SUPPORT = 0.7  # ...and of the four sides together
+
+    def _quad_from_lines(self, gray: np.ndarray, aspect_range, area_range) -> Optional[np.ndarray]:
+        """
+        The largest card-shaped quad whose four sides lie on straight edges, or None.
+
+        For when no closed outline exists: a light card on a light, busy surface gives
+        only broken pieces of its edge, and texture and shadow break the thresholded
+        views. Long straight segments are found and merged into lines, pairs of roughly
+        parallel lines are combined with a roughly perpendicular pair, and each quad
+        must have edges along most of every side (texture rarely lines up like that).
+        """
+        h, w = gray.shape
+        blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+        median = float(np.median(blurred))
+        edges = cv2.Canny(blurred, int(max(0, 0.66 * median)), int(min(255, 1.33 * median)))
+        # Faint edges too: a light card's weaker sides (light on light) only show up there
+        faint = cv2.Canny(blurred, 20, 60)
+        # The longest lines from each edge map, so a busy surface's many faint lines
+        # can't crowd out the card's strong ones
+        lines = []
+        for e in (edges, faint):
+            segments = cv2.HoughLinesP(e, 1, np.pi / 360, threshold=30,
+                                       minLineLength=int(0.12 * min(h, w)), maxLineGap=12)
+            if segments is not None:
+                lines += self._merge_segments(segments[:, 0])[:self.MAX_LINES]
+        if not lines:
+            return None
+        lines = self._merge_lines(lines)
+        # Support is checked against faint edges, within 2 px, since a fitted line can sit
+        # a pixel or two off them. Texture rarely runs along a whole straight side.
+        support_map = cv2.dilate(faint, np.ones((5, 5), np.uint8)) > 0
+
+        # Roughly parallel pairs far enough apart to be opposite sides of a card
+        min_gap = 0.15 * min(h, w)
+        pairs = []
+        for i in range(len(lines)):
+            for j in range(i + 1, len(lines)):
+                (t1, r1), (t2, r2) = lines[i][:2], self._align(lines[i][0], *lines[j][:2])
+                if abs(t1 - t2) < np.radians(6) and abs(r1 - r2) > min_gap:
+                    pairs.append((lines[i], lines[j], (t1 + t2) / 2))
+
+        best, best_area = None, 0.0
+        for a in range(len(pairs)):
+            for b in range(a + 1, len(pairs)):
+                angle = abs((pairs[a][2] - pairs[b][2] + np.pi / 2) % np.pi - np.pi / 2)
+                if abs(angle - np.pi / 2) > np.radians(12):  # sides must be near perpendicular
+                    continue
+                p, q = pairs[a], pairs[b]
+                corners = [self._intersect(p[0], q[0]), self._intersect(p[0], q[1]),
+                           self._intersect(p[1], q[1]), self._intersect(p[1], q[0])]
+                if any(c is None for c in corners):
+                    continue
+                quad = self._order_corners(np.array(corners, np.float32))
+                if not cv2.isContourConvex(quad.reshape(-1, 1, 2)):
+                    continue
+                area = self._area(quad)
+                if area <= best_area or self._check_quad(quad, area, gray.shape, aspect_range, area_range) is None:
+                    continue
+                support = [self._side_support(support_map, quad[k], quad[(k + 1) % 4]) for k in range(4)]
+                if min(support) >= self.MIN_SIDE_SUPPORT and np.mean(support) >= self.MIN_MEAN_SUPPORT:
+                    best, best_area = quad, area
+        return best
+
+    @staticmethod
+    def _line_of(segment) -> Tuple[float, float]:
+        """Normal form (theta in [0, pi), rho) of the line through a segment."""
+        x1, y1, x2, y2 = (float(v) for v in segment)
+        theta = (np.arctan2(y2 - y1, x2 - x1) + np.pi / 2) % np.pi
+        return theta, x1 * np.cos(theta) + y1 * np.sin(theta)
+
+    @staticmethod
+    def _align(theta_ref: float, theta: float, rho: float) -> Tuple[float, float]:
+        """(theta, rho) re-expressed with theta within pi/2 of theta_ref; the same line."""
+        if theta - theta_ref > np.pi / 2:
+            return theta - np.pi, -rho
+        if theta_ref - theta > np.pi / 2:
+            return theta + np.pi, -rho
+        return theta, rho
+
+    def _merge_segments(self, segments) -> list:
+        """Merge segments lying on one line; return (theta, rho, length) lines, longest first."""
+        return self._merge_lines(
+            [(*self._line_of(s), float(np.hypot(s[2] - s[0], s[3] - s[1]))) for s in segments])
+
+    def _merge_lines(self, lines) -> list:
+        """Merge (theta, rho, length) lines that are the same line; longest first."""
+        merged = []  # [theta, rho, total length]
+        for theta, rho, length in sorted(lines, key=lambda l: -l[2]):
+            for line in merged:
+                t, r = self._align(line[0], theta, rho)
+                if abs(t - line[0]) < np.radians(2) and abs(r - line[1]) < 4:
+                    total = line[2] + length
+                    line[0] = (line[0] * line[2] + t * length) / total
+                    line[1] = (line[1] * line[2] + r * length) / total
+                    line[2] = total
+                    break
+            else:
+                merged.append([theta, rho, length])
+        return sorted((tuple(m) for m in merged), key=lambda m: -m[2])
+
+    @staticmethod
+    def _intersect(l1, l2) -> Optional[np.ndarray]:
+        (t1, r1), (t2, r2) = l1[:2], l2[:2]
+        a = np.array([[np.cos(t1), np.sin(t1)], [np.cos(t2), np.sin(t2)]])
+        if abs(np.linalg.det(a)) < 1e-3:
+            return None
+        return np.linalg.solve(a, np.array([r1, r2]))
+
+    @staticmethod
+    def _side_support(support_map: np.ndarray, p0: np.ndarray, p1: np.ndarray) -> float:
+        """Share of the side between p0 and p1 that lies on an edge, leaving out the
+        rounded corners at each end."""
+        t = np.linspace(0.1, 0.9, 60)
+        pts = np.round(p0[None, :] + t[:, None] * (p1 - p0)[None, :]).astype(int)
+        h, w = support_map.shape
+        inside = (pts[:, 0] >= 0) & (pts[:, 0] < w) & (pts[:, 1] >= 0) & (pts[:, 1] < h)
+        if not inside.all():
+            return 0.0
+        return float(support_map[pts[:, 1], pts[:, 0]].mean())
+
     def _card_in_slab(self, gray: np.ndarray, slab_quad: np.ndarray) -> Optional[np.ndarray]:
         """Find the card inside a slab; return its corners in photo coordinates, or None."""
         slab_view, matrix = self._warp_with_matrix(gray, slab_quad)
@@ -171,7 +307,13 @@ class CardDetectionService:
             if rect_area <= 0 or area / rect_area < 0.92:
                 return None
             quad = cv2.boxPoints(rect).astype(np.float32)
+        return self._check_quad(quad, area, shape, aspect_range, area_range)
 
+    def _check_quad(self, quad, area, shape, aspect_range, area_range) -> Optional[np.ndarray]:
+        """`quad` if its area, proportions and position fit a card, else None."""
+        h, w = shape[:2]
+        if not (area_range[0] * h * w <= area <= area_range[1] * h * w):
+            return None
         sides = sorted(self._side_lengths(self._order_corners(quad)))
         short, long_ = (sides[0] + sides[1]) / 2, (sides[2] + sides[3]) / 2
         if long_ <= 0 or not (aspect_range[0] <= short / long_ <= aspect_range[1]):
@@ -192,6 +334,72 @@ class CardDetectionService:
         s = pts.sum(axis=1)
         d = np.diff(pts, axis=1).ravel()
         return np.array([pts[np.argmin(s)], pts[np.argmin(d)], pts[np.argmax(s)], pts[np.argmax(d)]], dtype=np.float32)
+
+    def _refine_quad(self, gray: np.ndarray, quad: np.ndarray) -> np.ndarray:
+        """
+        Move each side of `quad` (tl, tr, br, bl, full-resolution pixels) onto the card's
+        actual edge.
+
+        The search runs on a downscaled image and traces a contour that edge closing has
+        blurred, so its corners can be a few pixels off. On a thin border that is enough
+        to skew centering. For each side, this finds the outermost strong edge along short
+        lines across the rough side, fits a straight line through those points, and
+        intersects neighboring lines. A side that can't be refined keeps its rough line;
+        if the result strays too far, the rough quad is kept.
+        """
+        img = cv2.GaussianBlur(gray, (3, 3), 0).astype(np.float32)
+        center = quad.mean(axis=0)
+        reach = max(4.0, 0.012 * max(self._side_lengths(quad)))  # how far off the rough side may be
+        step = 0.5
+        offsets = np.arange(reach, -reach - step / 2, -step, dtype=np.float32)  # outside -> inside
+        along = np.linspace(0.12, 0.88, 60, dtype=np.float32)  # middle of each side, clear of rounded corners
+
+        lines = []
+        for i in range(4):
+            p0, p1 = quad[i], quad[(i + 1) % 4]
+            direction = (p1 - p0) / max(1e-6, float(np.linalg.norm(p1 - p0)))
+            normal = np.array([-direction[1], direction[0]], dtype=np.float32)
+            if np.dot((p0 + p1) / 2 - center, normal) < 0:
+                normal = -normal  # point away from the card
+            base = p0[None, :] + along[:, None] * (p1 - p0)[None, :]
+            samples = base[:, None, :] + offsets[None, :, None] * normal[None, None, :]
+            profiles = cv2.remap(img, samples[..., 0], samples[..., 1], cv2.INTER_LINEAR,
+                                 borderMode=cv2.BORDER_REPLICATE)
+            grads = np.abs(np.diff(profiles, axis=1))
+
+            points = []
+            for b, g in zip(base, grads):
+                peak = float(g.max())
+                if peak < 12:  # no clear edge on this line
+                    continue
+                k = int(np.argmax(g >= 0.5 * peak))  # outermost strong edge
+                while k + 1 < len(g) and g[k + 1] > g[k]:
+                    k += 1
+                offset = offsets[k] - step / 2
+                if 0 < k < len(g) - 1:  # sub-pixel peak
+                    denom = g[k - 1] - 2 * g[k] + g[k + 1]
+                    if denom < 0:
+                        offset -= step * 0.5 * (g[k - 1] - g[k + 1]) / denom
+                points.append(b + offset * normal)
+
+            if len(points) < 15:
+                lines.append((p0, direction))
+                continue
+            vx, vy, x0, y0 = cv2.fitLine(np.array(points, np.float32), cv2.DIST_HUBER, 0, 0.01, 0.01).ravel()
+            lines.append((np.array([x0, y0], np.float32), np.array([vx, vy], np.float32)))
+
+        refined = []
+        for i in range(4):
+            (a, da), (b, db) = lines[i - 1], lines[i]  # corner i joins side i-1 and side i
+            cross = da[0] * db[1] - da[1] * db[0]
+            if abs(cross) < 1e-3:
+                return quad
+            t = ((b[0] - a[0]) * db[1] - (b[1] - a[1]) * db[0]) / cross
+            refined.append(a + t * da)
+        refined = np.array(refined, dtype=np.float32)
+        if np.max(np.linalg.norm(refined - quad, axis=1)) > 2 * reach:
+            return quad
+        return refined
 
     @staticmethod
     def _side_lengths(quad: np.ndarray):

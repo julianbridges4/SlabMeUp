@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import type { Card } from "../types/card";
+import { withCurrentImagePaths } from "./cardImages";
 
 const CARDS_KEY = "@slabmeup_cards";
 
@@ -20,7 +21,7 @@ export const saveCard = async (card: Omit<Card, "id">): Promise<Card[]> => {
 export const getCards = async (): Promise<Card[]> => {
   try {
     const cards = await AsyncStorage.getItem(CARDS_KEY);
-    return cards ? JSON.parse(cards) : [];
+    return cards ? (JSON.parse(cards) as Card[]).map(withCurrentImagePaths) : [];
   } catch (error) {
     console.error("Error retrieving cards:", error);
     return [];
