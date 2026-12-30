@@ -61,6 +61,13 @@ class CardDetectionService:
             method = "slab"
         if quad is None and found is not None:
             quad, method = self._order_corners(found[0] / scale), found[1]
+            if method == "canny_faint":
+                # The faint view also picks up surface texture (marble veins), so its
+                # outline can be several pixels off, more than refinement corrects. If
+                # the line search finds the same card, its sides are more exact.
+                lines = self._quad_from_lines(small, self.line_aspect_range, (self.min_area_ratio, self.max_area_ratio))
+                if lines is not None and self._overlap(lines, found[0]) >= 0.9:
+                    quad, method = self._order_corners(lines / scale), "canny_faint+lines"
         if quad is None:
             # No closed outline: a card on a light, busy surface (marble, wood grain)
             # often leaves only broken pieces of its edge. Try fitting its sides as lines.
@@ -284,6 +291,14 @@ class CardDetectionService:
         inverse = np.linalg.inv(matrix)
         corners = cv2.perspectiveTransform(card.reshape(-1, 1, 2).astype(np.float32), inverse)
         return self._order_corners(corners.reshape(4, 2))
+
+    def _overlap(self, a: np.ndarray, b: np.ndarray) -> float:
+        """Intersection over union of two convex quads."""
+        a = self._order_corners(a).reshape(-1, 1, 2)
+        b = self._order_corners(b).reshape(-1, 1, 2)
+        inter, _ = cv2.intersectConvexConvex(a, b)
+        union = self._area(a.reshape(4, 2)) + self._area(b.reshape(4, 2)) - inter
+        return float(inter / union) if union > 0 else 0.0
 
     @staticmethod
     def _contains(outer: np.ndarray, inner: np.ndarray) -> bool:

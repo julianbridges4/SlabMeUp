@@ -157,6 +157,19 @@ def test_finds_light_card_on_marble(seed):
     assert abs(size["width"] - CARD_W) <= 6 and abs(size["height"] - CARD_H) <= 6
 
 
+@pytest.mark.parametrize("seed,angle", [(0, 3.0), (1, 1.0), (2, -1.0), (3, -3.0)])
+def test_off_center_chrome_card_on_marble_is_measured(seed, angle):
+    # Some of these are found by the faint-edge view, whose outline marble texture throws
+    # off by several pixels; the line search must correct it before centering is measured
+    card = make_chrome_card(left=18, right=26, top=22, bottom=22, seed=seed)
+    c = analyze(to_jpeg(place_on(make_marble(seed=seed), card, angle=angle)))["centering"]
+    # 5 px, not 3: place_on's shadow softens the card's bottom edge, and the bottom
+    # margin reads 3-4 px wide (the same card without a shadow is within 1 px)
+    for side, base in (("left", 18), ("right", 26), ("top", 22), ("bottom", 22)):
+        assert abs(c[side] - chrome_width(base, 8)) <= 5, side
+    assert c["score"] == pytest.approx(8 / 9)
+
+
 @pytest.mark.parametrize("seed", [10, 11, 12])
 def test_marble_without_a_card_is_not_taken_for_one(seed):
     data = analyze(to_jpeg(make_marble(seed=seed)))
